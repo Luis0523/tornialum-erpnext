@@ -1,0 +1,16 @@
+.git
+.github
+.opencode
+backups_pre_reset
+manual
+deploy
+pwd.yml
+compose.local-port.yaml
+start-erpnext.sh
+README.md
+LICENSE
+.env
+.env.*
+**/.env
+**/__pycache__
+**/*.pyc

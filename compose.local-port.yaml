@@ -1,0 +1,16 @@
+# Override local: publica el frontend de ERPNext en 8090 en vez de 8080
+# (el puerto 8080 ya lo usa el proxy del proyecto "coex").
+services:
+  frontend:
+    ports: !override
+      - "8090:8080"
+    volumes:
+      - ./logotipo/LogoTornialum.jpg:/home/frappe/frappe-bench/apps/erpnext/erpnext/public/images/LogoTornialum.jpg:ro
+      - ./patches/tornialum_redirect.js:/home/frappe/frappe-bench/apps/erpnext/erpnext/public/js/tornialum_redirect.js:ro
+  backend:
+    volumes:
+      - ./patches/point_of_sale.py:/home/frappe/frappe-bench/apps/erpnext/erpnext/selling/page/point_of_sale/point_of_sale.py:ro
+      - ./patches/point_of_sale.css:/home/frappe/frappe-bench/apps/erpnext/erpnext/selling/page/point_of_sale/point_of_sale.css:ro
+      - ./patches/tornialum_api.py:/home/frappe/frappe-bench/apps/frappe/frappe/tornialum_api.py:ro
+      - ./patches/tornialum_page:/home/frappe/frappe-bench/apps/erpnext/erpnext/selling/page/tornialum:ro
+      - ./logotipo/LogoTornialum.jpg:/home/frappe/frappe-bench/apps/erpnext/erpnext/public/images/LogoTornialum.jpg:ro

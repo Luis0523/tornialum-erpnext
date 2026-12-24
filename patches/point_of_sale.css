@@ -1,0 +1,588 @@
+/* ============================================================
+   TorniAlum · Tema visual POS (Nivel 1)
+   Azul corporativo, sombras suaves, tipografía legible.
+   Se carga solo en la página point-of-sale mediante Page.style
+   ============================================================ */
+
+.point-of-sale-app {
+  --pos-blue-950: #08233f;
+  --pos-blue-900: #0b2f55;
+  --pos-blue-800: #0f4c81;
+  --pos-blue-700: #1767a8;
+  --pos-blue-600: #2b86c9;
+  --pos-blue-200: #d6e6f7;
+  --pos-blue-100: #eaf3fc;
+  --pos-blue-50: #f5f9ff;
+  --pos-border: #cfe0f2;
+  --pos-ink: #12304f;
+  --pos-muted: #5b7691;
+  --pos-shadow: 0 10px 30px rgba(11, 47, 85, 0.12), 0 2px 6px rgba(11, 47, 85, 0.06);
+  --pos-shadow-sm: 0 4px 14px rgba(11, 47, 85, 0.08);
+  --pos-radius: 16px;
+
+  /* Variables de Frappe usadas dentro del POS */
+  --fg-color: #ffffff;
+  --control-bg: #f1f7fd;
+  --border-radius-md: 14px;
+  --shadow-base: var(--pos-shadow-sm);
+  --btn-primary: var(--pos-blue-800);
+  --neutral: #ffffff;
+
+  font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+  color: var(--pos-ink) !important;
+  background: linear-gradient(155deg, #eaf3fc 0%, #f8fbff 48%, #e6f0fb 100%) !important;
+  border-radius: 22px;
+  padding: 14px !important;
+  gap: 14px !important;
+  min-height: calc(100vh - 4.5rem);
+}
+
+/* Tarjetas principales */
+.point-of-sale-app > .items-selector,
+.point-of-sale-app > .customer-cart-container > .customer-section,
+.point-of-sale-app > .customer-cart-container > .cart-container,
+.point-of-sale-app > .payment-container,
+.point-of-sale-app > .past-order-list,
+.point-of-sale-app > .past-order-summary > .invoice-summary-wrapper,
+.point-of-sale-app > .item-details-container {
+  background: #ffffff !important;
+  border: 1px solid var(--pos-border) !important;
+  border-radius: var(--pos-radius) !important;
+  box-shadow: var(--pos-shadow) !important;
+  overflow: hidden;
+}
+
+.point-of-sale-app .label,
+.point-of-sale-app .cart-label,
+.point-of-sale-app .section-label {
+  color: var(--pos-blue-900) !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.15px;
+}
+
+/* ---------- Selector de productos ---------- */
+.point-of-sale-app > .items-selector > .filter-section {
+  background: linear-gradient(135deg, #f3f8fe 0%, #ffffff 100%) !important;
+  border-bottom: 1px solid var(--pos-blue-200) !important;
+  padding: 14px 16px 10px 16px !important;
+}
+
+.point-of-sale-app > .items-selector > .filter-section > .label {
+  color: var(--pos-blue-900) !important;
+  font-size: 16px !important;
+  font-weight: 800 !important;
+}
+
+.point-of-sale-app .form-control,
+.point-of-sale-app .input-with-feedback,
+.point-of-sale-app .awesomplete > input {
+  border: 1.5px solid var(--pos-blue-200) !important;
+  border-radius: 12px !important;
+  background-color: #ffffff !important;
+  color: var(--pos-ink) !important;
+  font-size: 14px !important;
+  min-height: 40px;
+  box-shadow: 0 1px 2px rgba(15, 76, 129, 0.05) !important;
+}
+
+.point-of-sale-app .form-control:focus,
+.point-of-sale-app .input-with-feedback:focus,
+.point-of-sale-app .awesomplete > input:focus {
+  border-color: var(--pos-blue-600) !important;
+  box-shadow: 0 0 0 3px rgba(43, 134, 201, 0.18) !important;
+  outline: none !important;
+}
+
+.point-of-sale-app > .items-selector > .items-container {
+  padding: 14px !important;
+  gap: 12px !important;
+  background: #fbfdff !important;
+}
+
+.point-of-sale-app > .items-selector > .items-container > .item-wrapper {
+  background: #ffffff !important;
+  border: 1px solid var(--pos-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--pos-shadow-sm) !important;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease !important;
+}
+
+.point-of-sale-app > .items-selector > .items-container > .item-wrapper:hover {
+  transform: translateY(-2px) scale(1.01) !important;
+  border-color: var(--pos-blue-600) !important;
+  box-shadow: 0 10px 22px rgba(15, 76, 129, 0.16) !important;
+}
+
+.point-of-sale-app > .items-selector > .items-container.hide-item-image > .item-wrapper {
+  border-radius: 10px !important;
+  border: 1px solid var(--pos-border) !important;
+  box-shadow: none !important;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+}
+
+.point-of-sale-app > .items-selector > .items-container.hide-item-image > .item-wrapper:hover {
+  transform: none !important;
+  background: var(--pos-blue-50) !important;
+  border-color: var(--pos-blue-600) !important;
+}
+
+.point-of-sale-app > .items-selector > .items-container > .list-column {
+  background: #ffffff !important;
+  color: var(--pos-blue-900) !important;
+  font-weight: 700 !important;
+  border-bottom: 2px solid var(--pos-blue-200) !important;
+}
+
+.point-of-sale-app > .items-selector > .items-container .item-name {
+  color: var(--pos-blue-900) !important;
+  font-weight: 700 !important;
+}
+
+.point-of-sale-app > .items-selector > .items-container .item-price {
+  color: var(--pos-blue-700) !important;
+  font-weight: 800 !important;
+}
+
+.point-of-sale-app > .items-selector > .items-container .item-uom,
+.point-of-sale-app > .items-selector > .items-container .item-qty-available {
+  color: var(--pos-muted) !important;
+}
+
+.point-of-sale-app .items-not-found {
+  color: var(--pos-blue-700) !important;
+  font-weight: 700 !important;
+  font-size: 15px !important;
+  background: var(--pos-blue-50) !important;
+  border: 1px dashed var(--pos-blue-200) !important;
+  border-radius: 14px;
+  margin: 14px;
+}
+
+/* ---------- Cliente ---------- */
+.point-of-sale-app > .customer-cart-container > .customer-section {
+  padding: 14px 16px !important;
+  background: linear-gradient(180deg, #f6faff 0%, #ffffff 38%) !important;
+}
+
+.point-of-sale-app .customer-display {
+  padding: 8px;
+  border-radius: 12px;
+  transition: background 0.15s ease;
+}
+
+.point-of-sale-app .customer-display:hover {
+  background: var(--pos-blue-50);
+}
+
+.point-of-sale-app .customer-abbr,
+.point-of-sale-app .abbr {
+  background: linear-gradient(135deg, var(--pos-blue-100), #dcecff) !important;
+  color: var(--pos-blue-900) !important;
+  font-weight: 800 !important;
+  box-shadow: inset 0 0 0 1px var(--pos-blue-200);
+}
+
+.point-of-sale-app .customer-name {
+  color: var(--pos-blue-900) !important;
+  font-weight: 800 !important;
+}
+
+.point-of-sale-app .customer-desc {
+  color: var(--pos-muted) !important;
+}
+
+/* ---------- Carrito ---------- */
+.point-of-sale-app > .customer-cart-container > .cart-container {
+  margin-top: 14px !important;
+}
+
+.point-of-sale-app .cart-label {
+  font-size: 16px !important;
+  font-weight: 800 !important;
+  padding-bottom: 8px !important;
+}
+
+.point-of-sale-app .cart-header {
+  color: var(--pos-muted) !important;
+  font-weight: 700 !important;
+  font-size: 12px !important;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  border-bottom: 1px solid var(--pos-blue-200);
+  padding-bottom: 8px !important;
+}
+
+.point-of-sale-app .cart-items-section {
+  padding-right: 4px;
+}
+
+.point-of-sale-app .cart-items-section > .cart-item-wrapper {
+  background: #ffffff !important;
+  border: 1px solid transparent !important;
+  border-radius: 12px !important;
+  margin-bottom: 6px;
+  padding: 8px !important;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.point-of-sale-app .cart-items-section > .cart-item-wrapper:hover {
+  background: var(--pos-blue-50) !important;
+  border-color: var(--pos-blue-200) !important;
+  box-shadow: var(--pos-shadow-sm);
+}
+
+.point-of-sale-app .cart-items-section .item-name {
+  color: var(--pos-blue-900) !important;
+  font-weight: 700 !important;
+}
+
+.point-of-sale-app .cart-items-section .item-desc {
+  color: var(--pos-muted) !important;
+}
+
+.point-of-sale-app .cart-items-section .item-rate,
+.point-of-sale-app .cart-items-section .item-amount {
+  color: var(--pos-blue-800) !important;
+  font-weight: 700 !important;
+}
+
+.point-of-sale-app .cart-items-section .item-qty {
+  color: var(--pos-ink) !important;
+  font-weight: 700 !important;
+}
+
+.point-of-sale-app .no-item-wrapper {
+  background: var(--pos-blue-50) !important;
+  color: var(--pos-muted) !important;
+  border: 1px dashed var(--pos-blue-200);
+  border-radius: 14px !important;
+}
+
+.point-of-sale-app .cart-totals-section {
+  border-top: 1px solid var(--pos-blue-200) !important;
+  padding-top: 10px !important;
+  margin-top: 10px !important;
+}
+
+.point-of-sale-app .cart-totals-section .net-total-container,
+.point-of-sale-app .cart-totals-section .item-qty-total-container,
+.point-of-sale-app .cart-totals-section .taxes-container {
+  color: var(--pos-muted) !important;
+  font-weight: 600 !important;
+}
+
+.point-of-sale-app .cart-totals-section .grand-total-container {
+  background: linear-gradient(135deg, var(--pos-blue-800) 0%, var(--pos-blue-600) 100%) !important;
+  color: #ffffff !important;
+  border-radius: 12px !important;
+  padding: 12px 14px !important;
+  margin: 8px 0 !important;
+  font-size: 18px !important;
+  font-weight: 800 !important;
+  box-shadow: 0 8px 18px rgba(15, 76, 129, 0.25) !important;
+}
+
+.point-of-sale-app .checkout-btn,
+.point-of-sale-app .edit-cart-btn {
+  background: linear-gradient(135deg, var(--pos-blue-700), var(--pos-blue-800)) !important;
+  color: #ffffff !important;
+  border-radius: 12px !important;
+  font-weight: 800 !important;
+  padding: 12px 16px !important;
+  box-shadow: 0 6px 16px rgba(15, 76, 129, 0.22) !important;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.point-of-sale-app .checkout-btn:hover,
+.point-of-sale-app .edit-cart-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  color: #ffffff !important;
+}
+
+/* ---------- Teclado numérico ---------- */
+.point-of-sale-app .numpad-section .numpad-btn,
+.point-of-sale-app .number-pad .numpad-btn {
+  background: #ffffff !important;
+  border: 1px solid var(--pos-blue-200) !important;
+  border-radius: 12px !important;
+  color: var(--pos-blue-900) !important;
+  font-weight: 800 !important;
+  font-size: 16px !important;
+  min-height: 46px;
+  box-shadow: 0 3px 8px rgba(15, 76, 129, 0.10) !important;
+  transition: background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+.point-of-sale-app .numpad-btn:hover {
+  background: var(--pos-blue-50) !important;
+  border-color: var(--pos-blue-600) !important;
+  box-shadow: 0 6px 14px rgba(15, 76, 129, 0.16) !important;
+}
+
+.point-of-sale-app .numpad-btn:active,
+.point-of-sale-app .highlighted-numpad-btn {
+  background: var(--pos-blue-100) !important;
+  border-color: var(--pos-blue-700) !important;
+  transform: translateY(1px);
+}
+
+.point-of-sale-app .number-pad .numpad-container {
+  background: #f5f9ff !important;
+  border: 1px solid var(--pos-blue-200) !important;
+  border-radius: 14px !important;
+  box-shadow: inset 0 1px 4px rgba(15, 76, 129, 0.06);
+}
+
+/* ---------- Pago ---------- */
+.point-of-sale-app > .payment-container {
+  padding: 18px !important;
+}
+
+.point-of-sale-app .payment-container .section-label {
+  font-size: 16px !important;
+  font-weight: 800 !important;
+}
+
+.point-of-sale-app .payment-modes {
+  scrollbar-width: thin;
+  scrollbar-color: var(--pos-blue-200) transparent;
+}
+
+.point-of-sale-app .payment-modes > .payment-mode-wrapper > .mode-of-payment {
+  background: #ffffff !important;
+  border: 1.5px solid var(--pos-blue-200) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--pos-shadow-sm) !important;
+  padding: 14px 16px !important;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.point-of-sale-app .payment-modes > .payment-mode-wrapper > .mode-of-payment:hover {
+  border-color: var(--pos-blue-600) !important;
+  background: var(--pos-blue-50) !important;
+  transform: translateY(-1px);
+}
+
+.point-of-sale-app .payment-container .mode-of-payment.border-primary {
+  border-color: var(--pos-blue-700) !important;
+  border-width: 2px !important;
+  background: linear-gradient(135deg, #edf6ff, #ffffff) !important;
+  box-shadow: 0 8px 20px rgba(15, 76, 129, 0.18) !important;
+}
+
+.point-of-sale-app .payment-container .mode-of-payment .pay-amount {
+  color: var(--pos-blue-800) !important;
+  font-weight: 800 !important;
+  font-size: 15px !important;
+}
+
+.point-of-sale-app .payment-container .submit-order-btn {
+  background: linear-gradient(135deg, var(--pos-blue-700) 0%, var(--pos-blue-800) 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 14px !important;
+  padding: 15px 20px !important;
+  font-size: 16px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.3px;
+  box-shadow: 0 8px 20px rgba(15, 76, 129, 0.28) !important;
+  margin-top: 12px !important;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.point-of-sale-app .payment-container .submit-order-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.point-of-sale-app .payment-container .totals-section .totals {
+  background: linear-gradient(135deg, #eef6fe 0%, #f9fcff 100%) !important;
+  border: 1px solid var(--pos-blue-200) !important;
+  border-radius: 14px !important;
+  padding: 14px 16px !important;
+  box-shadow: inset 0 1px 3px rgba(15, 76, 129, 0.05);
+}
+
+.point-of-sale-app .payment-container .totals .total-label {
+  color: var(--pos-muted) !important;
+  font-weight: 700 !important;
+}
+
+.point-of-sale-app .payment-container .totals .value {
+  color: var(--pos-blue-900) !important;
+  font-weight: 800 !important;
+  font-size: 22px !important;
+}
+
+.point-of-sale-app .payment-container .fields-section .addl-fields {
+  border-radius: 10px !important;
+  border: 1px solid var(--pos-blue-200) !important;
+  background: #ffffff !important;
+  color: var(--pos-blue-800) !important;
+  font-weight: 700 !important;
+  box-shadow: var(--pos-shadow-sm) !important;
+}
+
+.point-of-sale-app .payment-container .fields-section .addl-fields:hover {
+  background: var(--pos-blue-50) !important;
+  border-color: var(--pos-blue-600) !important;
+}
+
+/* Botones generales dentro del POS */
+.point-of-sale-app .btn,
+.point-of-sale-app .btn-default {
+  border-radius: 10px !important;
+  border: 1px solid var(--pos-blue-200) !important;
+  color: var(--pos-blue-800) !important;
+  font-weight: 700 !important;
+}
+
+.point-of-sale-app .btn-default:hover {
+  background: var(--pos-blue-50) !important;
+  border-color: var(--pos-blue-600) !important;
+}
+
+.point-of-sale-app .btn-primary {
+  background: var(--pos-blue-800) !important;
+  border-color: var(--pos-blue-800) !important;
+  color: #ffffff !important;
+}
+
+/* ---------- Pedidos recientes / resumen ---------- */
+.point-of-sale-app > .past-order-list > .filter-section {
+  background: linear-gradient(135deg, #f3f8fe 0%, #ffffff 100%) !important;
+  border-bottom: 1px solid var(--pos-blue-200) !important;
+  padding: 14px 16px !important;
+}
+
+.point-of-sale-app .invoices-container {
+  background: #fbfdff !important;
+}
+
+.point-of-sale-app .invoice-wrapper {
+  background: #ffffff !important;
+  border: 1px solid var(--pos-border) !important;
+  border-radius: 12px !important;
+  padding: 10px 12px !important;
+  margin-bottom: 8px;
+  box-shadow: var(--pos-shadow-sm) !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.point-of-sale-app .invoice-wrapper:hover {
+  border-color: var(--pos-blue-600) !important;
+  box-shadow: 0 8px 18px rgba(15, 76, 129, 0.14) !important;
+  transform: translateY(-1px);
+}
+
+.point-of-sale-app .invoice-wrapper .invoice-name,
+.point-of-sale-app .invoice-wrapper .invoice-customer {
+  color: var(--pos-blue-900) !important;
+  font-weight: 700 !important;
+}
+
+.point-of-sale-app .invoice-wrapper .invoice-total {
+  color: var(--pos-blue-700) !important;
+  font-weight: 800 !important;
+}
+
+.point-of-sale-app .invoice-wrapper .invoice-date {
+  color: var(--pos-muted) !important;
+}
+
+.point-of-sale-app > .past-order-summary > .no-summary-placeholder {
+  background: var(--pos-blue-50) !important;
+  color: var(--pos-muted) !important;
+  border: 1px dashed var(--pos-blue-200);
+  border-radius: 16px !important;
+}
+
+.point-of-sale-app .invoice-summary-wrapper {
+  box-shadow: var(--pos-shadow) !important;
+}
+
+.point-of-sale-app .summary-container {
+  background: #f4f9fe !important;
+  border: 1px solid var(--pos-blue-200) !important;
+  border-radius: 12px !important;
+}
+
+.point-of-sale-app .summary-container .item-row-wrapper {
+  background: #ffffff !important;
+  border: 1px solid var(--pos-blue-200) !important;
+  border-radius: 10px !important;
+}
+
+.point-of-sale-app .summary-btns .summary-btn {
+  border-radius: 10px !important;
+  border: 1px solid var(--pos-blue-200) !important;
+  background: #ffffff !important;
+  color: var(--pos-blue-800) !important;
+  font-weight: 700 !important;
+  padding: 8px 10px !important;
+  box-shadow: 0 2px 6px rgba(15, 76, 129, 0.08) !important;
+}
+
+.point-of-sale-app .summary-btns .summary-btn:hover {
+  background: var(--pos-blue-50) !important;
+  border-color: var(--pos-blue-600) !important;
+}
+
+.point-of-sale-app .summary-btns .new-btn {
+  background: linear-gradient(135deg, var(--pos-blue-700), var(--pos-blue-800)) !important;
+  border-color: var(--pos-blue-800) !important;
+  color: #ffffff !important;
+}
+
+/* Scrollbars */
+.point-of-sale-app *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.point-of-sale-app *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.point-of-sale-app *::-webkit-scrollbar-thumb {
+  background: #c7dcef;
+  border-radius: 999px;
+}
+
+.point-of-sale-app *::-webkit-scrollbar-thumb:hover {
+  background: #a9c7e4;
+}
+
+/* Responsive: mantener legibilidad en tablet/teléfono */
+@media (max-width: 1200px) {
+  .point-of-sale-app {
+    padding: 10px !important;
+    gap: 10px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .point-of-sale-app {
+    border-radius: 0;
+    padding: 8px !important;
+  }
+  .point-of-sale-app > .items-selector,
+  .point-of-sale-app > .customer-cart-container > .customer-section,
+  .point-of-sale-app > .customer-cart-container > .cart-container,
+  .point-of-sale-app > .payment-container,
+  .point-of-sale-app > .past-order-list,
+  .point-of-sale-app > .item-details-container {
+    border-radius: 12px !important;
+  }
+  .point-of-sale-app .form-control,
+  .point-of-sale-app .input-with-feedback {
+    min-height: 44px;
+    font-size: 15px !important;
+  }
+  .point-of-sale-app .numpad-btn {
+    min-height: 50px;
+    font-size: 17px !important;
+  }
+}

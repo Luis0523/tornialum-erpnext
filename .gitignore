@@ -1,0 +1,23 @@
+# Secretos y archivos locales
+.env
+.env.*
+!.env.example
+deploy/.env
+.opencode/credenciales_tornialum.txt
+.opencode/credenciales*
+.backups_credenciales*
+
+# Datos locales / respaldos / documentación antigua
+backups_pre_reset/
+manual/
+sites/
+
+# Python
+*.pyc
+__pycache__/
+venv/
+
+# Editores / sistema
+.DS_Store
+.idea/
+.vscode/
