@@ -579,16 +579,15 @@ def save_product(data):
             rate = _non_negative(prices.get(pl), "El precio %s de %s" % (pl, uom))
             if rate <= 0:
                 continue
-            _get_doc({
-                "doctype": "Item Price",
-                "item_code": code,
-                "price_list": pl,
-                "price_list_rate": rate,
-                "currency": CURRENCY,
-                "uom": uom,
-                "selling": 1,
-                "valid_from": nowdate(),
-            }).insert()
+            price_doc = _new_doc("Item Price")
+            price_doc.item_code = code
+            price_doc.price_list = pl
+            price_doc.price_list_rate = rate
+            price_doc.currency = CURRENCY
+            price_doc.uom = uom
+            price_doc.selling = 1
+            price_doc.valid_from = nowdate()
+            price_doc.insert()
     return {"code": code, "name": name}
 
 
