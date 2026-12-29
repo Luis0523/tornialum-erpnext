@@ -21,6 +21,9 @@ print("desktop icons restricted")
 cfg_path = '/home/frappe/frappe-bench/sites/frontend/site_config.json'
 cfg = json.load(open(cfg_path))
 cfg['app_include_js'] = ['/assets/erpnext/js/tornialum_redirect.js']
+# URL interna del frontend para que wkhtmltopdf pueda cargar logo/recursos al generar PDFs
+if not cfg.get('host_name'):
+    cfg['host_name'] = 'http://frontend:8080'
 json.dump(cfg, open(cfg_path, 'w'), indent=1)
 print("app_include_js set")
 

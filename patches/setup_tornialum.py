@@ -401,13 +401,16 @@ def ensure_custom_field(dt, fieldname, label, fieldtype, insert_after=None, opti
 ensure_custom_field("Sales Invoice", "tl_delivery_type", "Tipo de entrega", "Select", "remarks", "Mostrador\nEnvío")
 ensure_custom_field("Sales Invoice", "tl_courier", "Courier", "Data", "tl_delivery_type")
 ensure_custom_field("Sales Invoice", "tl_tracking_no", "Número de guía", "Data", "tl_courier")
-ensure_custom_field("Sales Invoice", "tl_is_cod", "Contra entrega", "Check", "tl_tracking_no")
+ensure_custom_field("Sales Invoice", "tl_shipping_address", "Dirección de envío", "Small Text", "tl_tracking_no")
+ensure_custom_field("Sales Invoice", "tl_is_cod", "Contra entrega", "Check", "tl_shipping_address")
 ensure_custom_field("Sales Invoice", "tl_coupon_code", "Cupón", "Data", "tl_is_cod")
+ensure_custom_field("Sales Invoice", "tl_request_id", "Solicitud idempotente", "Data", "tl_coupon_code")
 # Purchase Order
 ensure_custom_field("Purchase Order", "tl_payment_type", "Tipo de pago", "Select", "remarks", "Contado\nCrédito")
 ensure_custom_field("Purchase Order", "tl_payment_mode", "Método de pago", "Data", "tl_payment_type")
 ensure_custom_field("Purchase Order", "tl_payment_reference", "Referencia de pago", "Data", "tl_payment_mode")
 ensure_custom_field("Purchase Order", "tl_receive_mode", "Modo de recepción", "Select", "tl_payment_reference", "Bodega\nInmediato")
+ensure_custom_field("Purchase Order", "tl_request_id", "Solicitud idempotente", "Data", "tl_receive_mode")
 # Sales Order reservations
 ensure_custom_field("Sales Order", "tl_is_reservation", "Es reserva", "Check", "remarks")
 ensure_custom_field("Sales Order", "tl_reservation_deadline", "Fecha límite reserva", "Date", "tl_is_reservation")

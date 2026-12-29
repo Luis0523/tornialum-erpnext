@@ -18,5 +18,6 @@ COPY --chown=frappe:frappe patches/point_of_sale.css /home/frappe/frappe-bench/a
 COPY --chown=frappe:frappe patches/bootstrap_server.py patches/migrate_server.py \
     patches/setup_base.py patches/setup_tornialum.py patches/setup_permissions.py \
     patches/setup_ui.py patches/setup_access.py patches/finalize_credentials.py \
+    patches/importar_inventario.py \
     /opt/tornialum/scripts/
 COPY --chown=frappe:frappe migrations/ /opt/tornialum/migrations/

@@ -4,6 +4,7 @@ Se monta en apps/frappe/frappe/tornialum_api.py y se invoca como
 frappe.call({method: "frappe.tornialum_api.<funcion>"}).
 """
 import json
+import math
 from collections import defaultdict
 
 import frappe
@@ -75,6 +76,94 @@ def _log_user():
 
 def _is_admin():
     return bool(_roles() & ADMIN_ROLES)
+
+
+def _number(value, label, default=0.0):
+    if value in (None, ""):
+        return float(default)
+    if isinstance(value, bool):
+        frappe.throw("%s debe ser un número válido." % label)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        frappe.throw("%s debe ser un número válido." % label)
+    if not math.isfinite(number):
+        frappe.throw("%s debe ser un número válido." % label)
+    return number
+
+
+def _non_negative(value, label, default=0.0):
+    number = _number(value, label, default)
+    if number < 0:
+        frappe.throw("%s no puede ser negativo." % label)
+    return number
+
+
+def _positive(value, label, default=0.0):
+    number = _number(value, label, default)
+    if number <= 0:
+        frappe.throw("%s debe ser mayor que cero." % label)
+    return number
+
+
+def _percentage(value, label):
+    number = _number(value, label)
+    if number < 0 or number > 100:
+        frappe.throw("%s debe estar entre 0 y 100." % label)
+    return number
+
+
+def _request_id(data):
+    key = data.get("request_id") or data.get("idempotency_key") or ""
+    key = str(key).strip()
+    if len(key) > 140:
+        frappe.throw("Identificador de solicitud no válido.")
+    return key
+
+
+def _has_field(doctype, fieldname):
+    return bool(frappe.get_meta(doctype).has_field(fieldname))
+
+
+def _notify_inventory_change(reason="inventory"):
+    try:
+        frappe.publish_realtime(
+            "tornialum_inventory_changed",
+            {"reason": reason, "ts": str(frappe.utils.now())},
+            after_commit=True,
+        )
+    except Exception:
+        pass
+
+
+def _expire_reservations():
+    """Cancela reservas vencidas sin anticipo para liberar stock reservado."""
+    today = getdate(nowdate())
+    changed = False
+    rows = frappe.get_all(
+        "Sales Order",
+        filters={
+            "company": COMPANY,
+            "tl_is_reservation": 1,
+            "docstatus": 1,
+            "tl_reservation_status": "Activa",
+            "tl_reservation_deadline": ["<", today],
+        },
+        fields=["name", "tl_reservation_advance", "advance_paid"],
+    )
+    for row in rows:
+        if flt(row.tl_reservation_advance) > 0 or flt(row.advance_paid) > 0:
+            continue
+        try:
+            doc = _get_doc("Sales Order", row.name)
+            doc.cancel()
+            doc.db_set("tl_reservation_status", "Vencida")
+            changed = True
+        except Exception:
+            pass
+    if changed:
+        _notify_inventory_change("reservation_expired")
+    return changed
 
 
 def _mode_account(mode):
@@ -176,6 +265,7 @@ def _item_price_or_fallback(item_code, price_list, uom, factor):
 
 
 def _catalog_rows(warehouse=None, include_zero=True):
+    _expire_reservations()
     items = frappe.get_all(
         "Item",
         filters={"is_sales_item": 1, "disabled": 0},
@@ -196,11 +286,15 @@ def _catalog_rows(warehouse=None, include_zero=True):
         wh_filter = {"item_code": ["in", item_codes]}
         if warehouse:
             wh_filter["warehouse"] = warehouse
-        for b in frappe.get_all("Bin", filters=wh_filter, fields=["item_code", "warehouse", "actual_qty", "reserved_qty"]):
-            bins.setdefault(b.item_code, {})[b.warehouse] = flt(b.actual_qty)
-            if warehouse:
-                # also store requested warehouse key
-                bins[b.item_code][b.warehouse] = flt(b.actual_qty)
+        for b in frappe.get_all(
+            "Bin",
+            filters=wh_filter,
+            fields=["item_code", "warehouse", "actual_qty", "reserved_qty", "projected_qty"],
+        ):
+            entry = bins.setdefault(b.item_code, {}).setdefault(b.warehouse, {"qty": 0.0, "reserved": 0.0, "projected": 0.0})
+            entry["qty"] = flt(b.actual_qty)
+            entry["reserved"] = flt(b.reserved_qty)
+            entry["projected"] = flt(b.projected_qty)
 
     reorder = {}
     for r in frappe.get_all("Item Reorder", fields=["parent", "warehouse", "warehouse_reorder_level", "warehouse_reorder_qty"]):
@@ -223,12 +317,24 @@ def _catalog_rows(warehouse=None, include_zero=True):
                     for pl in PRICE_LISTS
                 },
             })
-        stock = bins.get(code, {})
-        if warehouse:
-            total_qty = flt(stock.get(warehouse))
-        else:
-            total_qty = sum(flt(stock.get(w)) for w in WAREHOUSES)
-        if not include_zero and warehouse and total_qty <= 0:
+        bin_data = bins.get(code, {})
+        stock = {}
+        reserved = {}
+        available = {}
+        for wh, data in bin_data.items():
+            qty = flt(data.get("qty"))
+            res = flt(data.get("reserved"))
+            stock[wh] = qty
+            reserved[wh] = res
+            available[wh] = max(0.0, qty - res)
+        wh_list = [warehouse] if warehouse else WAREHOUSES
+        stock = {w: flt(stock.get(w)) for w in wh_list if w in stock or not warehouse}
+        reserved = {w: flt(reserved.get(w)) for w in wh_list if w in reserved or not warehouse}
+        available = {w: flt(available.get(w)) for w in wh_list if w in available or not warehouse}
+        total_qty = sum(flt(stock.get(w)) for w in wh_list)
+        total_reserved = sum(flt(reserved.get(w)) for w in wh_list)
+        total_available = sum(flt(available.get(w)) for w in wh_list)
+        if not include_zero and total_available <= 0:
             continue
         rows.append({
             "code": code,
@@ -245,7 +351,11 @@ def _catalog_rows(warehouse=None, include_zero=True):
                 } for pl in PRICE_LISTS
             },
             "stock": stock,
+            "reserved": reserved,
+            "available": available,
             "total_stock": total_qty,
+            "total_reserved": total_reserved,
+            "total_available": total_available,
             "reorder": reorder.get(code, {}),
         })
     return rows
@@ -348,18 +458,41 @@ def get_inventory(warehouse=None):
     rows = []
     for r in _catalog_rows(include_zero=True):
         stock = r["stock"]
+        reserved = r["reserved"]
+        available = r["available"]
         total = sum(flt(stock.get(w)) for w in WAREHOUSES)
+        total_reserved = sum(flt(reserved.get(w)) for w in WAREHOUSES)
+        total_available = sum(flt(available.get(w)) for w in WAREHOUSES)
         statuses = []
         for w in WAREHOUSES:
             q = flt(stock.get(w))
+            res = flt(reserved.get(w))
+            avail = flt(available.get(w))
             minimum = flt((r["reorder"].get(w) or {}).get("min"))
             if q <= 0:
                 st = "agotado"
-            elif minimum and q <= minimum:
+            elif avail <= 0:
+                st = "reservado"
+            elif minimum and avail <= minimum:
                 st = "bajo"
             else:
                 st = "ok"
-            statuses.append({"warehouse": w, "qty": q, "min": minimum, "status": st})
+            statuses.append({
+                "warehouse": w,
+                "qty": q,
+                "reserved": res,
+                "available": avail,
+                "min": minimum,
+                "status": st,
+            })
+        if total <= 0:
+            overall = "agotado"
+        elif total_available <= 0:
+            overall = "reservado"
+        elif any(x["status"] in ("bajo", "agotado", "reservado") for x in statuses):
+            overall = "bajo"
+        else:
+            overall = "ok"
         rows.append({
             "code": r["code"],
             "name": r["name"],
@@ -367,9 +500,13 @@ def get_inventory(warehouse=None):
             "stock_uom": r["stock_uom"],
             "cost": r["cost"],
             "stock": stock,
+            "reserved": reserved,
+            "available": available,
             "total_stock": total,
+            "total_reserved": total_reserved,
+            "total_available": total_available,
             "warehouses": statuses,
-            "status": "agotado" if total <= 0 else ("bajo" if any(x["status"] in ("bajo", "agotado") for x in statuses) else "ok"),
+            "status": overall,
         })
     return rows
 
@@ -383,7 +520,7 @@ def save_product(data):
     group = data.get("group") or "Herrajes"
     if not code or not name:
         frappe.throw("Código y nombre del producto son obligatorios.")
-    cost = flt(data.get("cost") or 0)
+    cost = _non_negative(data.get("cost"), "El costo actual")
     is_new = not frappe.db.exists("Item", code)
     item = _new_doc("Item") if is_new else _get_doc("Item", code)
     item.item_code = code
@@ -403,8 +540,14 @@ def save_product(data):
     # UOM rows
     uom_rows = []
     for p in presentations:
+        if not isinstance(p, dict):
+            frappe.throw("Hay una presentación no válida.")
         uom = p.get("uom") or "Unidad"
-        factor = flt(p.get("factor") or UOM_FACTORS_DEFAULT.get(uom, 1))
+        raw_factor = p.get("factor")
+        factor = _positive(
+            raw_factor if raw_factor not in (None, "") else UOM_FACTORS_DEFAULT.get(uom, 1),
+            "El factor de la presentación %s" % uom,
+        )
         if uom != item.stock_uom:
             uom_rows.append({"uom": uom, "conversion_factor": factor})
     item.set("uoms", uom_rows)
@@ -419,8 +562,8 @@ def save_product(data):
         "buying_cost_center": COST_CENTER,
         "selling_cost_center": COST_CENTER,
     }])
-    min_tienda = flt(data.get("min_tienda") or 0)
-    min_norte = flt(data.get("min_norte") or 0)
+    min_tienda = _non_negative(data.get("min_tienda"), "El stock mínimo de Tienda")
+    min_norte = _non_negative(data.get("min_norte"), "El stock mínimo de Tienda norte")
     item.set("reorder_levels", [
         {"warehouse": "Tienda - T", "warehouse_reorder_level": min_tienda, "warehouse_reorder_qty": max(min_tienda * 2, 10), "material_request_type": "Purchase"},
         {"warehouse": "Tienda norte - T", "warehouse_reorder_level": min_norte, "warehouse_reorder_qty": max(min_norte * 2, 5), "material_request_type": "Purchase"},
@@ -429,8 +572,11 @@ def save_product(data):
     frappe.db.delete("Item Price", {"item_code": code})
     for p in presentations:
         uom = p.get("uom") or "Unidad"
+        prices = p.get("prices") or {}
+        if not isinstance(prices, dict):
+            frappe.throw("Precios no válidos para la presentación %s." % uom)
         for pl in PRICE_LISTS:
-            rate = flt((p.get("prices") or {}).get(pl) or 0)
+            rate = _non_negative(prices.get(pl), "El precio %s de %s" % (pl, uom))
             if rate <= 0:
                 continue
             _get_doc({
@@ -582,6 +728,7 @@ def _finalize_receipt(pr_name):
     if payment_type == "Contado":
         if frappe.db.get_value("Purchase Invoice", pi_name, "outstanding_amount") > 0:
             payment_entry = _create_payment_entry_supplier(pi, payment_mode, payment_ref)
+    _notify_inventory_change("receipt")
     return {
         "pr": pr_name,
         "pi": pi_name,
@@ -596,6 +743,24 @@ def _finalize_receipt(pr_name):
 def create_purchase(data):
     _require(ADMIN_ROLES)
     data = _as_dict(data)
+    request_id = _request_id(data)
+    if request_id and _has_field("Purchase Order", "tl_request_id"):
+        existing = frappe.db.get_value(
+            "Purchase Order", {"tl_request_id": request_id}, ["name", "tl_receive_mode"], as_dict=True
+        )
+        if existing:
+            pr_rows = frappe.db.sql(
+                """SELECT pr.name FROM `tabPurchase Receipt` pr
+                   JOIN `tabPurchase Receipt Item` pri ON pri.parent=pr.name
+                   WHERE pri.purchase_order=%s ORDER BY pr.creation DESC LIMIT 1""",
+                (existing.name,),
+            )
+            return {
+                "po": existing.name,
+                "pr": pr_rows[0][0] if pr_rows else None,
+                "receive_mode": existing.get("tl_receive_mode") or data.get("receive_mode") or "Bodega",
+                "duplicate": True,
+            }
     supplier_name = (data.get("supplier") or "").strip()
     warehouse = data.get("warehouse") or "Tienda - T"
     items = data.get("items") or []
@@ -606,10 +771,16 @@ def create_purchase(data):
     notes = data.get("notes") or ""
     if not supplier_name:
         frappe.throw("Seleccione un proveedor.")
-    if not items:
+    if not isinstance(items, list) or not items:
         frappe.throw("Agregue al menos un producto.")
     if warehouse not in WAREHOUSES:
         frappe.throw("Almacén no válido.")
+    if payment_type not in ("Contado", "Crédito"):
+        frappe.throw("Tipo de pago no válido.")
+    if payment_mode not in PAYMENT_MODES:
+        frappe.throw("Método de pago no válido.")
+    if receive_mode not in ("Bodega", "Inmediato"):
+        frappe.throw("Modo de recepción no válido.")
     supplier = supplier_name if frappe.db.exists("Supplier", supplier_name) else _ensure_supplier(supplier_name)
     po = _new_doc("Purchase Order")
     po.company = COMPANY
@@ -625,19 +796,23 @@ def create_purchase(data):
     po.tl_payment_mode = payment_mode
     po.tl_payment_reference = payment_reference
     po.tl_receive_mode = receive_mode
+    if request_id and _has_field("Purchase Order", "tl_request_id"):
+        po.tl_request_id = request_id
     if notes:
         po.remarks = notes
+    valid_lines = 0
     for line in items:
+        if not isinstance(line, dict):
+            frappe.throw("Hay una línea de compra no válida.")
         code = line.get("item_code")
         if not code:
             continue
         item, uom, factor = _uom_factor(code, line.get("uom") or "Unidad")
-        qty = flt(line.get("qty") or 0)
-        if qty <= 0:
-            frappe.throw("Cantidad inválida para %s." % code)
-        cost = flt(line.get("cost") if line.get("cost") not in (None, "") else item.standard_rate * factor)
-        if cost > 0:
-            frappe.db.set_value("Item", code, "standard_rate", cost / factor)
+        qty = _positive(line.get("qty"), "La cantidad de %s" % code)
+        raw_cost = line.get("cost")
+        cost_value = raw_cost if raw_cost not in (None, "") else item.standard_rate * factor
+        cost = _positive(cost_value, "El costo unitario de %s" % code)
+        frappe.db.set_value("Item", code, "standard_rate", cost / factor)
         po.append("items", {
             "item_code": code,
             "item_name": item.item_name,
@@ -649,6 +824,9 @@ def create_purchase(data):
             "warehouse": warehouse,
             "schedule_date": nowdate(),
         })
+        valid_lines += 1
+    if not valid_lines:
+        frappe.throw("Agregue al menos un producto válido.")
     po.insert()
     po.submit()
     # Create draft PR linked to PO
@@ -788,10 +966,16 @@ def pay_purchase_invoice(data):
     pi = _get_doc("Purchase Invoice", data.get("invoice"))
     if pi.docstatus != 1:
         frappe.throw("La factura debe estar enviada.")
-    amount = flt(data.get("amount") or pi.outstanding_amount)
-    if amount <= 0:
-        frappe.throw("Monto inválido.")
+    outstanding = flt(pi.outstanding_amount)
+    if outstanding <= 0:
+        frappe.throw("La factura no tiene saldo pendiente.")
+    raw_amount = data.get("amount")
+    amount = _positive(raw_amount if raw_amount not in (None, "") else outstanding, "El monto a pagar")
+    if amount > outstanding + 0.01:
+        frappe.throw("El monto no puede superar el saldo pendiente: %.2f" % outstanding)
     mode = data.get("mode_of_payment") or "Efectivo"
+    if mode not in PAYMENT_MODES:
+        frappe.throw("Método de pago no válido.")
     account = _mode_account(mode) or ACCOUNT_CASH
     pe = _new_doc("Payment Entry")
     pe.payment_type = "Pay"
@@ -843,14 +1027,14 @@ def transfer_stock(data):
     se.set_posting_time = 1
     se.from_warehouse = from_wh
     se.to_warehouse = to_wh
+    if not isinstance(items, list):
+        frappe.throw("Agregue productos al traslado.")
     for line in items:
         code = line.get("item_code")
         if not code:
             continue
         item, uom, factor = _uom_factor(code, line.get("uom") or "Unidad")
-        qty_base = flt(line.get("qty") or 0) * factor
-        if qty_base <= 0:
-            frappe.throw("Cantidad inválida.")
+        qty_base = _positive(line.get("qty"), "La cantidad de %s" % code) * factor
         se.append("items", {
             "item_code": code,
             "item_name": item.item_name,
@@ -866,6 +1050,7 @@ def transfer_stock(data):
     se.run_method("calculate_rate_and_amount")
     se.insert()
     se.submit()
+    _notify_inventory_change("transfer")
     return {"name": se.name, "from_warehouse": from_wh, "to_warehouse": to_wh}
 
 
@@ -917,6 +1102,8 @@ def open_cash(data):
     if frappe.db.exists("POS Opening Entry", {"pos_profile": profile, "status": "Open", "docstatus": 1}):
         frappe.throw("Ya existe una apertura abierta para este POS.")
     balances = data.get("balances") or []
+    if not isinstance(balances, list):
+        frappe.throw("Los montos iniciales no son válidos.")
     if not balances:
         balances = [{"mode_of_payment": m, "amount": 0} for m in PAYMENT_MODES]
     doc = _new_doc("POS Opening Entry")
@@ -926,9 +1113,15 @@ def open_cash(data):
     doc.company = COMPANY
     doc.pos_profile = profile
     for b in balances:
+        if not isinstance(b, dict):
+            frappe.throw("Los montos iniciales no son válidos.")
+        mode = b.get("mode_of_payment") or "Efectivo"
+        if mode not in PAYMENT_MODES:
+            frappe.throw("Método de pago no válido: %s" % mode)
+        amount = _non_negative(b.get("amount"), "El monto inicial de %s" % mode)
         doc.append("balance_details", {
-            "mode_of_payment": b.get("mode_of_payment"),
-            "opening_amount": flt(b.get("amount") or 0),
+            "mode_of_payment": mode,
+            "opening_amount": amount,
         })
     doc.insert()
     doc.submit()
@@ -945,8 +1138,33 @@ def close_cash(data):
         opening_name = frappe.db.get_value("POS Opening Entry", {"pos_profile": profile, "status": "Open", "docstatus": 1}, "name")
     if not opening_name:
         frappe.throw("No hay apertura de caja abierta.")
+    # Bloquea la apertura para serializar cierres duplicados simultáneos.
+    opening_state = frappe.db.sql(
+        "SELECT name, docstatus, status FROM `tabPOS Opening Entry` WHERE name=%s FOR UPDATE",
+        (opening_name,),
+        as_dict=True,
+    )
+    if not opening_state:
+        frappe.throw("No hay apertura de caja abierta.")
+    existing_closing = frappe.db.sql(
+        """SELECT name FROM `tabPOS Closing Entry`
+           WHERE pos_opening_entry=%s AND docstatus=1 LIMIT 1 FOR UPDATE""",
+        (opening_name,),
+        as_dict=True,
+    )
+    if existing_closing:
+        frappe.throw("La caja ya fue cerrada con el cierre %s." % existing_closing[0].name)
+    if opening_state[0].docstatus != 1 or opening_state[0].status != "Open":
+        frappe.throw("No hay apertura de caja abierta.")
     opening = _get_doc("POS Opening Entry", opening_name)
-    counts = {k: flt(v) for k, v in (data.get("counted") or {}).items()}
+    raw_counts = data.get("counted") or {}
+    if not isinstance(raw_counts, dict):
+        frappe.throw("Los montos contados no son válidos.")
+    counts = {}
+    for mode, raw_value in raw_counts.items():
+        if mode not in PAYMENT_MODES:
+            continue
+        counts[mode] = _non_negative(raw_value, "El monto contado de %s" % mode)
     invoices = frappe.get_all(
         "Sales Invoice",
         filters={
@@ -1043,13 +1261,19 @@ def _parse_payments(payments, total, is_cod=False):
             "account": _mode_account("Contra entrega" if is_cod else "Efectivo"),
         })
         return rows
+    if not isinstance(payments, list):
+        frappe.throw("Los datos de pago no son válidos.")
     for p in payments:
+        if not isinstance(p, dict):
+            frappe.throw("Los datos de pago no son válidos.")
         mode = p.get("mode_of_payment") or "Efectivo"
-        amt = flt(p.get("amount") or 0)
+        amt = _non_negative(p.get("amount"), "El monto del pago en %s" % mode)
         if amt <= 0:
             continue
         if mode not in PAYMENT_MODES:
             frappe.throw("Método de pago no válido: %s" % mode)
+        if mode == "Contra entrega" and not is_cod:
+            frappe.throw("Para pago contra entrega marque la opción correspondiente.")
         rows.append({
             "mode_of_payment": mode,
             "amount": amt,
@@ -1082,12 +1306,38 @@ def _get_coupon_percent(code):
     return pct
 
 
+def _pos_sale_result(inv):
+    return {
+        "name": inv.name,
+        "grand_total": flt(inv.grand_total),
+        "paid_amount": flt(inv.paid_amount),
+        "outstanding_amount": flt(inv.outstanding_amount),
+        "status": inv.status,
+        "customer": inv.customer,
+        "customer_name": inv.customer_name,
+        "posting_date": str(inv.posting_date),
+        "posting_time": str(inv.posting_time),
+        "delivery_type": inv.get("tl_delivery_type") or "Mostrador",
+        "courier": inv.get("tl_courier") or "",
+        "tracking_no": inv.get("tl_tracking_no") or "",
+        "shipping_address": inv.get("tl_shipping_address") or "",
+        "is_cod": bool(cint(inv.get("tl_is_cod") or 0)),
+        "warehouse": inv.get("set_warehouse") or "",
+    }
+
+
 @frappe.whitelist()
 def pos_sale(data):
     _require(ADMIN_ROLES | CAJERO_ROLES)
     data = _as_dict(data)
     profile = _profile_for_request(data)
     warehouse = _warehouse_for_profile(profile)
+    _expire_reservations()
+    request_id = _request_id(data)
+    if request_id and _has_field("Sales Invoice", "tl_request_id"):
+        existing_name = frappe.db.get_value("Sales Invoice", {"tl_request_id": request_id}, "name")
+        if existing_name:
+            return _pos_sale_result(_get_doc("Sales Invoice", existing_name))
     # must have open entry
     opening = frappe.db.get_value(
         "POS Opening Entry",
@@ -1103,32 +1353,50 @@ def pos_sale(data):
     cust = _get_doc("Customer", customer)
     price_list = cust.default_price_list if cust.default_price_list in PRICE_LISTS else "Minorista"
     items = data.get("items") or []
-    if not items:
+    if not isinstance(items, list) or not items:
         frappe.throw("El carrito está vacío.")
     delivery_type = data.get("delivery_type") or "Mostrador"
-    courier = data.get("courier") or ""
-    tracking_no = data.get("tracking_no") or ""
+    if delivery_type not in ("Mostrador", "Envío"):
+        frappe.throw("Tipo de entrega no válido.")
+    courier = (data.get("courier") or "").strip()
+    tracking_no = (data.get("tracking_no") or "").strip()
+    shipping_address = (data.get("shipping_address") or "").strip()
     is_cod = cint(data.get("is_cod") or 0)
     if delivery_type == "Envío":
         courier = courier or "Forza"
+        if not tracking_no:
+            frappe.throw("Ingrese el número de guía para el envío.")
+        if not shipping_address:
+            frappe.throw("Ingrese la dirección de envío.")
     else:
         courier = ""
         tracking_no = ""
+        shipping_address = ""
         is_cod = 0
-    # Validate stock availability at warehouse (base UOM)
+    # Validate stock availability at warehouse (base UOM), descontando reservas
     need = defaultdict(float)
     for line in items:
+        if not isinstance(line, dict):
+            frappe.throw("Hay una línea de venta no válida.")
         code = line.get("item_code") or line.get("code")
         if not code:
             continue
         _item, _uom, _factor = _uom_factor(code, line.get("uom") or "Unidad")
-        need[code] += flt(line.get("qty") or 0) * _factor
+        need[code] += _positive(line.get("qty"), "La cantidad de %s" % code) * _factor
     for code, qty_base in need.items():
         if qty_base <= 0:
             continue
-        avail = flt(frappe.db.get_value("Bin", {"item_code": code, "warehouse": warehouse}, "actual_qty"))
-        if qty_base > avail + 1e-6:
-            frappe.throw("Stock insuficiente para %s en %s. Disponible: %s." % (code, warehouse, avail))
+        bin_row = frappe.db.get_value(
+            "Bin", {"item_code": code, "warehouse": warehouse}, ["actual_qty", "reserved_qty"], as_dict=True
+        ) or {}
+        actual = flt(bin_row.get("actual_qty"))
+        reserved = flt(bin_row.get("reserved_qty"))
+        available = max(0.0, actual - reserved)
+        if qty_base > available + 1e-6:
+            frappe.throw(
+                "Stock insuficiente para %s en %s. Disponible: %s (físico: %s, reservado: %s)."
+                % (code, warehouse, available, actual, reserved)
+            )
     inv = _new_doc("Sales Invoice")
     inv.company = COMPANY
     inv.customer = customer
@@ -1150,22 +1418,28 @@ def pos_sale(data):
     inv.tl_delivery_type = delivery_type
     inv.tl_courier = courier
     inv.tl_tracking_no = tracking_no
+    if _has_field("Sales Invoice", "tl_shipping_address"):
+        inv.tl_shipping_address = shipping_address
     inv.tl_is_cod = 1 if is_cod else 0
+    if request_id and _has_field("Sales Invoice", "tl_request_id"):
+        inv.tl_request_id = request_id
     if data.get("notes"):
         inv.remarks = data.get("remarks") or data.get("notes")
     total_before_discount = 0.0
     for line in items:
+        if not isinstance(line, dict):
+            frappe.throw("Hay una línea de venta no válida.")
         code = line.get("item_code") or line.get("code")
         if not code:
             continue
         item, uom, factor = _uom_factor(code, line.get("uom") or "Unidad")
-        qty = flt(line.get("qty") or 0)
-        if qty <= 0:
-            frappe.throw("Cantidad inválida para %s." % code)
+        qty = _positive(line.get("qty"), "La cantidad de %s" % code)
         if _is_admin():
-            rate = flt(line.get("rate") if line.get("rate") not in (None, "") else _item_price_or_fallback(code, price_list, uom, factor))
+            raw_rate = line.get("rate")
+            rate_value = raw_rate if raw_rate not in (None, "") else _item_price_or_fallback(code, price_list, uom, factor)
+            rate = _non_negative(rate_value, "El precio de %s" % code)
         else:
-            rate = _item_price_or_fallback(code, price_list, uom, factor)
+            rate = _non_negative(_item_price_or_fallback(code, price_list, uom, factor), "El precio de %s" % code)
         total_before_discount += qty * rate
         inv.append("items", {
             "item_code": code,
@@ -1179,13 +1453,15 @@ def pos_sale(data):
             "warehouse": warehouse,
             "cost_center": COST_CENTER,
         })
+    if not inv.items:
+        frappe.throw("El carrito está vacío.")
     coupon = data.get("coupon_code") or ""
-    discount_pct = flt(data.get("discount_percentage") or 0)
+    discount_pct = _percentage(data.get("discount_percentage") or 0, "El descuento")
     if coupon:
         cpct = _get_coupon_percent(coupon)
         if not cpct:
             frappe.throw("Cupón no válido o vencido: %s" % coupon)
-        discount_pct = cpct
+        discount_pct = _percentage(cpct, "El descuento del cupón")
         inv.tl_coupon_code = str(coupon).strip()
     if discount_pct > 0:
         inv.additional_discount_percentage = discount_pct
@@ -1198,29 +1474,20 @@ def pos_sale(data):
     inv.calculate_taxes_and_totals()
     # payments after set_missing_values (which rebuilds payment rows from POS profile)
     total_est = flt(inv.grand_total)
+    if total_est < -0.005:
+        frappe.throw("El total de la venta no puede ser negativo.")
     if is_cod:
         payments = [{"mode_of_payment": "Contra entrega", "amount": 0, "reference_no": "", "account": ACCOUNT_COURIER}]
     else:
         payments = _parse_payments(data.get("payments") or [], total_est, is_cod=False)
+        paid_total = sum(flt(p.get("amount")) for p in payments)
+        if paid_total > total_est + 0.01:
+            frappe.throw("El total de los pagos no puede superar el total de la venta.")
     inv.set("payments", payments)
     inv.insert()
     inv.submit()
-    return {
-        "name": inv.name,
-        "grand_total": flt(inv.grand_total),
-        "paid_amount": flt(inv.paid_amount),
-        "outstanding_amount": flt(inv.outstanding_amount),
-        "status": inv.status,
-        "customer": inv.customer,
-        "customer_name": inv.customer_name,
-        "posting_date": str(inv.posting_date),
-        "posting_time": str(inv.posting_time),
-        "delivery_type": delivery_type,
-        "courier": courier,
-        "tracking_no": tracking_no,
-        "is_cod": bool(is_cod),
-        "warehouse": warehouse,
-    }
+    _notify_inventory_change("sale")
+    return _pos_sale_result(inv)
 
 
 @frappe.whitelist()
@@ -1230,15 +1497,18 @@ def get_recent_sales(limit=50):
     if not (_roles() & {"System Manager", "TorniAlum Admin"}):
         filters["owner"] = frappe.session.user
         filters["pos_profile"] = _user_profile()
+    si_fields = [
+        "name", "customer", "customer_name", "grand_total", "outstanding_amount",
+        "status", "posting_date", "posting_time", "owner", "pos_profile",
+        "set_warehouse", "tl_delivery_type", "tl_courier", "tl_tracking_no", "tl_is_cod",
+        "tl_coupon_code", "is_return", "return_against",
+    ]
+    if _has_field("Sales Invoice", "tl_shipping_address"):
+        si_fields.append("tl_shipping_address")
     rows = frappe.get_all(
         "Sales Invoice",
         filters=filters,
-        fields=[
-            "name", "customer", "customer_name", "grand_total", "outstanding_amount",
-            "status", "posting_date", "posting_time", "owner", "pos_profile",
-            "set_warehouse", "tl_delivery_type", "tl_courier", "tl_tracking_no", "tl_is_cod",
-            "tl_coupon_code", "is_return", "return_against",
-        ],
+        fields=si_fields,
         order_by="creation desc",
         limit_page_length=cint(limit),
     )
@@ -1272,11 +1542,12 @@ def collect_balance(data):
         if inv.owner != frappe.session.user:
             frappe.throw("No puede cobrar esta factura.")
     outstanding = flt(inv.outstanding_amount)
-    amount = flt(data.get("amount") or outstanding)
-    if amount <= 0 or amount > outstanding + 0.01:
+    raw_amount = data.get("amount")
+    amount = _positive(raw_amount if raw_amount not in (None, "") else outstanding, "El monto a cobrar")
+    if amount > outstanding + 0.01:
         frappe.throw("Monto inválido. Saldo pendiente: %.2f" % outstanding)
     mode = data.get("mode_of_payment") or "Efectivo"
-    if mode not in PAYMENT_MODES:
+    if mode not in PAYMENT_MODES or mode == "Contra entrega":
         frappe.throw("Método de pago no válido.")
     account = _mode_account(mode) or ACCOUNT_CASH
     pe = _new_doc("Payment Entry")
@@ -1322,6 +1593,10 @@ def create_return(data):
     if not return_items:
         frappe.throw("Seleccione productos a devolver.")
     resolution = data.get("resolution") or "efectivo"  # efectivo / cambio
+    if resolution not in ("efectivo", "cambio"):
+        frappe.throw("Resolución de devolución no válida.")
+    if not isinstance(return_items, list):
+        frappe.throw("Seleccione productos a devolver.")
     # Validate returned quantities against original minus previous returns
     sold = defaultdict(float)
     for r in orig.items:
@@ -1339,10 +1614,10 @@ def create_return(data):
         prev[row.item_code] = flt(row.qty)
     requested = defaultdict(float)
     for line in return_items:
+        if not isinstance(line, dict) or not line.get("item_code"):
+            frappe.throw("Hay una línea de devolución no válida.")
         code = line.get("item_code")
-        qty = flt(line.get("qty") or 0)
-        if not code or qty <= 0:
-            continue
+        qty = _positive(line.get("qty"), "La cantidad a devolver de %s" % code)
         item, uom, factor = _uom_factor(code, line.get("uom") or "Unidad")
         requested[code] += qty * factor
     for code, qty in requested.items():
@@ -1368,9 +1643,7 @@ def create_return(data):
     ret.ignore_pricing_rule = 1
     for line in return_items:
         code = line.get("item_code")
-        qty = flt(line.get("qty") or 0)
-        if not code or qty <= 0:
-            continue
+        qty = _positive(line.get("qty"), "La cantidad a devolver de %s" % code)
         item, uom, factor = _uom_factor(code, line.get("uom") or "Unidad")
         orig_item = None
         for r in orig.items:
@@ -1466,6 +1739,7 @@ def create_return(data):
             result["difference_payment_entry"] = pe1
             result["refund_payment_entry"] = pe2
         result["resolution"] = "cambio"
+    _notify_inventory_change("return")
     return result
 
 
@@ -1535,18 +1809,20 @@ def _create_exchange_sale(orig, new_items, data):
     inv.is_created_using_pos = 0
     inv.ignore_pricing_rule = 1
     inv.tl_delivery_type = "Mostrador"
+    if not isinstance(new_items, list):
+        frappe.throw("Agregue productos válidos para el cambio.")
     for line in new_items:
+        if not isinstance(line, dict) or not line.get("item_code"):
+            frappe.throw("Hay una línea de cambio no válida.")
         code = line.get("item_code")
-        if not code:
-            continue
         item, uom, factor = _uom_factor(code, line.get("uom") or "Unidad")
-        qty = flt(line.get("qty") or 0)
-        if qty <= 0:
-            continue
+        qty = _positive(line.get("qty"), "La cantidad de %s" % code)
         if _is_admin():
-            rate = flt(line.get("rate") if line.get("rate") not in (None, "") else _item_price_or_fallback(code, price_list, uom, factor))
+            raw_rate = line.get("rate")
+            rate_value = raw_rate if raw_rate not in (None, "") else _item_price_or_fallback(code, price_list, uom, factor)
+            rate = _non_negative(rate_value, "El precio de %s" % code)
         else:
-            rate = _item_price_or_fallback(code, price_list, uom, factor)
+            rate = _non_negative(_item_price_or_fallback(code, price_list, uom, factor), "El precio de %s" % code)
         inv.append("items", {
             "item_code": code,
             "item_name": item.item_name,
@@ -1570,6 +1846,118 @@ def _create_exchange_sale(orig, new_items, data):
 
 
 # ---------------------------------------------------------------------------
+# Cotizaciones
+# ---------------------------------------------------------------------------
+@frappe.whitelist()
+def create_quotation(data):
+    _require(ADMIN_ROLES | CAJERO_ROLES)
+    data = _as_dict(data)
+    profile = _profile_for_request(data)
+    warehouse = _warehouse_for_profile(profile)
+    customer = data.get("customer") or "MIN-0001"
+    if not frappe.db.exists("Customer", customer):
+        frappe.throw("Cliente no encontrado.")
+    cust = _get_doc("Customer", customer)
+    price_list = cust.default_price_list if cust.default_price_list in PRICE_LISTS else "Minorista"
+    items = data.get("items") or []
+    if not isinstance(items, list) or not items:
+        frappe.throw("Agregue productos a la cotización.")
+    valid_till = data.get("valid_till") or add_days(nowdate(), 7)
+    try:
+        valid_till_date = getdate(valid_till)
+    except Exception:
+        frappe.throw("Fecha de validez no válida.")
+    if valid_till_date < getdate(nowdate()):
+        frappe.throw("La fecha de validez no puede ser anterior a hoy.")
+    quote = _new_doc("Quotation")
+    quote.naming_series = "SAL-QTN-.YYYY.-"
+    quote.quotation_to = "Customer"
+    quote.party_name = customer
+    quote.customer_name = cust.customer_name
+    quote.company = COMPANY
+    quote.transaction_date = nowdate()
+    quote.valid_till = valid_till_date
+    quote.order_type = "Sales"
+    quote.currency = CURRENCY
+    quote.conversion_rate = 1
+    quote.selling_price_list = price_list
+    quote.price_list_currency = CURRENCY
+    quote.plc_conversion_rate = 1
+    quote.ignore_pricing_rule = 1
+    quote.terms = (data.get("notes") or "").strip()
+    for line in items:
+        if not isinstance(line, dict):
+            frappe.throw("Hay una línea de cotización no válida.")
+        code = line.get("item_code") or line.get("code")
+        if not code:
+            continue
+        item, uom, factor = _uom_factor(code, line.get("uom") or "Unidad")
+        qty = _positive(line.get("qty"), "La cantidad de %s" % code)
+        if _is_admin():
+            raw_rate = line.get("rate")
+            rate_value = raw_rate if raw_rate not in (None, "") else _item_price_or_fallback(code, price_list, uom, factor)
+            rate = _non_negative(rate_value, "El precio de %s" % code)
+        else:
+            rate = _non_negative(_item_price_or_fallback(code, price_list, uom, factor), "El precio de %s" % code)
+        quote.append("items", {
+            "item_code": code,
+            "item_name": item.item_name,
+            "qty": qty,
+            "uom": uom,
+            "stock_uom": item.stock_uom,
+            "conversion_factor": factor,
+            "rate": rate,
+            "price_list_rate": rate,
+            "warehouse": warehouse,
+        })
+    if not quote.items:
+        frappe.throw("Agregue productos válidos a la cotización.")
+    coupon = data.get("coupon_code") or ""
+    discount_pct = _percentage(data.get("discount_percentage") or 0, "El descuento")
+    if coupon:
+        cpct = _get_coupon_percent(coupon)
+        if not cpct:
+            frappe.throw("Cupón no válido o vencido: %s" % coupon)
+        discount_pct = _percentage(cpct, "El descuento del cupón")
+    quote.run_method("set_missing_values")
+    if discount_pct > 0:
+        quote.additional_discount_percentage = discount_pct
+        quote.apply_discount_on = "Grand Total"
+    quote.calculate_taxes_and_totals()
+    quote.insert()
+    quote.submit()
+    return {
+        "name": quote.name,
+        "grand_total": flt(quote.grand_total),
+        "valid_till": str(quote.valid_till),
+        "customer": customer,
+        "customer_name": cust.customer_name,
+        "status": quote.status,
+    }
+
+
+@frappe.whitelist()
+def get_quotations(limit=30):
+    _require(ADMIN_ROLES | CAJERO_ROLES)
+    filters = {"company": COMPANY}
+    if not (_roles() & {"System Manager", "TorniAlum Admin"}):
+        filters["owner"] = frappe.session.user
+    rows = frappe.get_all(
+        "Quotation",
+        filters=filters,
+        fields=["name", "party_name", "customer_name", "transaction_date", "valid_till", "grand_total", "status", "docstatus"],
+        order_by="creation desc",
+        limit_page_length=cint(limit),
+    )
+    for row in rows:
+        row["customer"] = row.party_name
+        row["transaction_date"] = str(row.transaction_date) if row.transaction_date else ""
+        row["valid_till"] = str(row.valid_till) if row.valid_till else ""
+        row["grand_total"] = flt(row.grand_total)
+    return rows
+
+
+# ---------------------------------------------------------------------------
 # Reservas / apartados
 # ---------------------------------------------------------------------------
 @frappe.whitelist()
@@ -1589,15 +1977,30 @@ def create_reservation(data):
     data = _as_dict(data)
     profile = _profile_for_request(data)
     warehouse = _warehouse_for_profile(profile)
+    _expire_reservations()
     customer = data.get("customer") or "MIN-0001"
     items = data.get("items") or []
-    if not items:
+    if not isinstance(items, list) or not items:
         frappe.throw("Agregue productos a la reserva.")
     cust = _get_doc("Customer", customer)
     price_list = cust.default_price_list if cust.default_price_list in PRICE_LISTS else "Minorista"
     pickup_date = data.get("pickup_date") or nowdate()
     deadline = data.get("deadline") or pickup_date
-    advance = flt(data.get("advance") or 0)
+    try:
+        pickup_date_value = getdate(pickup_date)
+    except Exception:
+        frappe.throw("Fecha de retiro no válida.")
+    if pickup_date_value < getdate(nowdate()):
+        frappe.throw("La fecha de retiro no puede ser anterior a hoy.")
+    try:
+        deadline_value = getdate(deadline)
+    except Exception:
+        frappe.throw("Fecha límite no válida.")
+    if deadline_value < pickup_date_value:
+        frappe.throw("La fecha límite no puede ser anterior a la fecha de retiro.")
+    pickup_date = str(pickup_date_value)
+    deadline = str(deadline_value)
+    advance = _non_negative(data.get("advance"), "El anticipo")
     advance_mode = data.get("advance_mode") or "Efectivo"
     so = _new_doc("Sales Order")
     so.company = COMPANY
@@ -1616,16 +2019,22 @@ def create_reservation(data):
     so.tl_reservation_notes = data.get("notes") or ""
     so.tl_reservation_status = "Activa"
     so.tl_pos_profile = profile
+    total_est = 0.0
+    need = defaultdict(float)
     for line in items:
+        if not isinstance(line, dict) or not line.get("item_code"):
+            frappe.throw("Hay una línea de reserva no válida.")
         code = line.get("item_code")
         item, uom, factor = _uom_factor(code, line.get("uom") or "Unidad")
-        qty = flt(line.get("qty") or 0)
-        if qty <= 0:
-            continue
+        qty = _positive(line.get("qty"), "La cantidad de %s" % code)
         if _is_admin():
-            rate = flt(line.get("rate") if line.get("rate") not in (None, "") else _item_price_or_fallback(code, price_list, uom, factor))
+            raw_rate = line.get("rate")
+            rate_value = raw_rate if raw_rate not in (None, "") else _item_price_or_fallback(code, price_list, uom, factor)
+            rate = _non_negative(rate_value, "El precio de %s" % code)
         else:
-            rate = _item_price_or_fallback(code, price_list, uom, factor)
+            rate = _non_negative(_item_price_or_fallback(code, price_list, uom, factor), "El precio de %s" % code)
+        total_est += qty * rate
+        need[code] += qty * factor
         so.append("items", {
             "item_code": code,
             "item_name": item.item_name,
@@ -1637,6 +2046,22 @@ def create_reservation(data):
             "warehouse": warehouse,
             "delivery_date": pickup_date,
         })
+    if not so.items:
+        frappe.throw("Agregue productos válidos a la reserva.")
+    if advance > total_est + 0.01:
+        frappe.throw("El anticipo no puede superar el total de la reserva.")
+    for code, qty_base in need.items():
+        bin_row = frappe.db.get_value(
+            "Bin", {"item_code": code, "warehouse": warehouse}, ["actual_qty", "reserved_qty"], as_dict=True
+        ) or {}
+        actual = flt(bin_row.get("actual_qty"))
+        reserved = flt(bin_row.get("reserved_qty"))
+        available = max(0.0, actual - reserved)
+        if qty_base > available + 1e-6:
+            frappe.throw(
+                "Stock insuficiente para reservar %s en %s. Disponible: %s (físico: %s, reservado: %s)."
+                % (code, warehouse, available, actual, reserved)
+            )
     so.insert()
     so.submit()
     pe_name = None
@@ -1668,12 +2093,14 @@ def create_reservation(data):
         pe.insert()
         pe.submit()
         pe_name = pe.name
+    _notify_inventory_change("reservation")
     return {"name": so.name, "grand_total": flt(so.grand_total), "advance": advance, "payment_entry": pe_name, "status": "Activa"}
 
 
 @frappe.whitelist()
 def get_reservations():
     _require(ADMIN_ROLES | CAJERO_ROLES)
+    _expire_reservations()
     rows = []
     today = getdate(nowdate())
     for so in frappe.get_all(
@@ -1778,7 +2205,13 @@ def pickup_reservation(data):
     # Collect balance with Payment Entry(s)
     outstanding = flt(inv.outstanding_amount)
     payments = data.get("payments") or []
-    total_paid = sum(flt(p.get("amount") or 0) for p in payments)
+    if not isinstance(payments, list):
+        frappe.throw("Los datos de pago no son válidos.")
+    total_paid = 0.0
+    for p in payments:
+        if not isinstance(p, dict):
+            frappe.throw("Los datos de pago no son válidos.")
+        total_paid += _non_negative(p.get("amount"), "El monto recibido")
     if outstanding > 0.01 and total_paid + 0.01 < outstanding:
         frappe.throw("Debe cobrar el saldo pendiente de la reserva: %.2f" % outstanding)
     if total_paid > outstanding + 0.01:
@@ -1786,14 +2219,14 @@ def pickup_reservation(data):
     pending = outstanding
     payment_entries = []
     for p in payments:
-        amt = flt(p.get("amount") or 0)
+        amt = _non_negative(p.get("amount"), "El monto recibido")
         if amt <= 0:
             continue
         amt = min(amt, pending)
         if amt <= 0:
             break
         mode = p.get("mode_of_payment") or "Efectivo"
-        if mode not in PAYMENT_MODES:
+        if mode not in PAYMENT_MODES or mode == "Contra entrega":
             frappe.throw("Método de pago no válido.")
         pe = _new_doc("Payment Entry")
         pe.payment_type = "Receive"
@@ -1830,6 +2263,7 @@ def pickup_reservation(data):
     except Exception:
         frappe.db.set_value("Sales Order", so.name, "tl_reservation_status", "Retirada")
     inv.reload()
+    _notify_inventory_change("reservation_pickup")
     return {
         "invoice": inv.name,
         "grand_total": flt(inv.grand_total),
@@ -1898,6 +2332,7 @@ def _resolve_reservation(so, action, mode):
     else:
         status = "Cancelada - anticipo retenido"
     so.db_set("tl_reservation_status", status)
+    _notify_inventory_change("reservation_cancel")
     return {"name": so.name, "status": status, "action": action, "payment_entry": payment_entry}
 
 
@@ -2040,7 +2475,7 @@ def get_admin_reports():
     for it in inventory:
         if it["status"] == "agotado":
             out_stock.append(it)
-        elif it["status"] == "bajo":
+        elif it["status"] in ("bajo", "reservado"):
             low_stock.append(it)
     recent_purchases = get_recent_purchases(10)
     cod_pending = frappe.get_all(

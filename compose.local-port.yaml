@@ -13,4 +13,5 @@ services:
       - ./patches/point_of_sale.css:/home/frappe/frappe-bench/apps/erpnext/erpnext/selling/page/point_of_sale/point_of_sale.css:ro
       - ./patches/tornialum_api.py:/home/frappe/frappe-bench/apps/frappe/frappe/tornialum_api.py:ro
       - ./patches/tornialum_page:/home/frappe/frappe-bench/apps/erpnext/erpnext/selling/page/tornialum:ro
+      - ./patches/importar_inventario.py:/opt/tornialum/scripts/importar_inventario.py:ro
       - ./logotipo/LogoTornialum.jpg:/home/frappe/frappe-bench/apps/erpnext/erpnext/public/images/LogoTornialum.jpg:ro

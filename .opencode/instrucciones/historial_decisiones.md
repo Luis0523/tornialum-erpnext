@@ -108,3 +108,11 @@ Se configuró una instancia ERPNext 16 para TorniAlum usando Docker Compose (`pw
   - Se quitó el commit interno de los scripts de setup para que el bootstrap del servidor pueda ejecutar todo en una sola transacción y el wrapper local haga el commit.
   - Se validó el stack de producción completo en local con una copia temporal: imagen construida, `compose.server.yml` levantado, `create-site`, `bootstrap_server.py`, login admin, `/desk/tornialum`, logo, redirect y reportes; luego se eliminaron contenedores/volúmenes de prueba.
   - Se eligió actualización controlada (no Watchtower automático por ahora) para evitar cambios de esquema sin migración/respaldo; se documenta cómo habilitarlo después solo con labels en contenedores de aplicación.
+
+- **2026-12-27 (plantilla Excel para levantamiento de inventario)**:
+  - Revisado el modelo actual de catálogo/inventario en `tornialum_api.py` y `setup_tornialum.py`: `Item`, `Item Group`, `UOM`/presentaciones, `Item Price` Minorista/Mayorista, `Item.standard_rate`, `Item Reorder` y stock por `Bin`.
+  - Creada `plantillas/Plantilla_Inventario_TorniAlum.xlsx` con hojas `Instrucciones`, `Productos`, `Categorías`, `Presentaciones`, `Resumen`, `Ejemplo` y `Listas`.
+  - Incluye validaciones de Excel, listas desplegables, formato condicional, estado de validación por fila, stock inicial por sucursal, precios por presentación y resumen automático de inventario/ingreso potencial.
+  - Creados `scripts/generar_plantilla_inventario.py` (regeneración reproducible) y `scripts/validar_plantilla_inventario.py` (validación en seco y extracción JSON normalizada para futura carga masiva).
+  - Creado `patches/importar_inventario.py` (copiado a `/opt/tornialum/scripts/` en la imagen y montado en local) para carga masiva idempotente desde el JSON: crea/actualiza `Item`, `Item Price`, `Item Reorder`, categorías/UOM faltantes y stock inicial con `Stock Reconciliation`; soporta `--dry-run`, `--omitir-stock` y `--forzar-stock`.
+  - Documentado el mapeo completo Excel → ERPNext y el flujo de carga en `plantillas/README.md`; pendiente recibir el archivo lleno de la empresa para revisión/estandarización y ejecutar la carga masiva.

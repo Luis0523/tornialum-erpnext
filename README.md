@@ -18,6 +18,9 @@ actualizado de inmediato.
 - `deploy/compose.server.yml`: stack de producción para Dockge.
 - `deploy/.env.example`: variables de entorno del servidor (copiar a `.env`).
 - `deploy/README.md`: pasos de despliegue, Cloudflare, actualización y respaldo.
+- `plantillas/`: plantilla Excel para levantamiento de catálogo/precios/inventario inicial y su guía de mapeo.
+- `scripts/generar_plantilla_inventario.py` y `scripts/validar_plantilla_inventario.py`: generación, validación y extracción JSON de la plantilla.
+- `patches/importar_inventario.py`: carga masiva idempotente desde el JSON validado hacia `Item`, `Item Price`, `Item Reorder` y stock inicial.
 - `pwd.yml`, `compose.local-port.yaml`, `start-erpnext.sh`: entorno local de desarrollo (bind mounts).
 - `.opencode/instrucciones/`: objetivo, especificación, arquitectura e historial.
 
