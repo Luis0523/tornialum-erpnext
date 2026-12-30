@@ -518,10 +518,14 @@ def save_product(data):
     code = (data.get("code") or "").strip().upper()
     name = (data.get("name") or "").strip()
     group = data.get("group") or "Herrajes"
-    if not code or not name:
-        frappe.throw("Código y nombre del producto son obligatorios.")
-    cost = _non_negative(data.get("cost"), "El costo actual")
+    if not code:
+        frappe.throw("El código del producto es obligatorio.")
+    if not name:
+        frappe.throw("El nombre del producto es obligatorio.")
+    cost = _positive(data.get("cost"), "El costo actual")
     is_new = not frappe.db.exists("Item", code)
+    if not is_new and not cint(data.get("editing") or 0):
+        frappe.throw("El código %s ya se encuentra registrado." % code)
     item = _new_doc("Item") if is_new else _get_doc("Item", code)
     item.item_code = code
     item.item_name = name
@@ -576,9 +580,7 @@ def save_product(data):
         if not isinstance(prices, dict):
             frappe.throw("Precios no válidos para la presentación %s." % uom)
         for pl in PRICE_LISTS:
-            rate = _non_negative(prices.get(pl), "El precio %s de %s" % (pl, uom))
-            if rate <= 0:
-                continue
+            rate = _positive(prices.get(pl), "El precio %s de %s" % (pl, uom))
             price_doc = _new_doc("Item Price")
             price_doc.item_code = code
             price_doc.price_list = pl
@@ -698,6 +700,7 @@ def _finalize_receipt(pr_name):
         pi.bill_no = pr.name
         pi.bill_date = pr.posting_date
         po_items = {r.name: r for r in (po.items if po else [])}
+        stock_not_billed = frappe.get_cached_value("Company", COMPANY, "stock_received_but_not_billed")
         for r in pr.items:
             pi.append("items", {
                 "item_code": r.item_code,
@@ -712,6 +715,7 @@ def _finalize_receipt(pr_name):
                 "pr_detail": r.name,
                 "purchase_order": r.get("purchase_order"),
                 "po_detail": r.get("purchase_order_item"),
+                "expense_account": stock_not_billed,
             })
         pi.insert()
         pi.submit()
@@ -1028,6 +1032,7 @@ def transfer_stock(data):
     se.to_warehouse = to_wh
     if not isinstance(items, list):
         frappe.throw("Agregue productos al traslado.")
+    stock_adjustment_account = frappe.get_cached_value("Company", COMPANY, "stock_adjustment_account")
     for line in items:
         code = line.get("item_code")
         if not code:
@@ -1044,6 +1049,7 @@ def transfer_stock(data):
             "s_warehouse": from_wh,
             "t_warehouse": to_wh,
             "basic_rate": flt(item.standard_rate),
+            "expense_account": stock_adjustment_account,
         })
     se.run_method("set_missing_values")
     se.run_method("calculate_rate_and_amount")
@@ -1090,7 +1096,12 @@ def get_cash_state(pos_profile=None):
     if entry:
         e = _get_doc("POS Opening Entry", entry.name)
         balances = [{"mode_of_payment": r.mode_of_payment, "amount": flt(r.opening_amount)} for r in e.balance_details]
-    return {"profile": profile, "open_entry": entry, "balances": balances}
+    stale = bool(
+        entry
+        and entry.get("period_start_date")
+        and getdate(entry.period_start_date) < getdate(nowdate())
+    )
+    return {"profile": profile, "open_entry": entry, "balances": balances, "stale": stale}
 
 
 @frappe.whitelist()
@@ -1305,12 +1316,21 @@ def _get_coupon_percent(code):
     return pct
 
 
-def _pos_sale_result(inv):
+@frappe.whitelist()
+def validate_coupon(code=""):
+    _require(ALL_ROLES)
+    code = str(code or "").strip()
+    pct = _get_coupon_percent(code)
+    return {"valid": bool(pct), "percent": flt(pct), "code": code}
+
+
+def _pos_sale_result(inv, change_amount=0.0):
     return {
         "name": inv.name,
         "grand_total": flt(inv.grand_total),
         "paid_amount": flt(inv.paid_amount),
         "outstanding_amount": flt(inv.outstanding_amount),
+        "change_amount": flt(change_amount),
         "status": inv.status,
         "customer": inv.customer,
         "customer_name": inv.customer_name,
@@ -1341,11 +1361,17 @@ def pos_sale(data):
     opening = frappe.db.get_value(
         "POS Opening Entry",
         {"pos_profile": profile, "status": "Open", "docstatus": 1},
-        ["name", "user"],
+        ["name", "user", "period_start_date"],
         as_dict=True,
     )
     if not opening:
         frappe.throw("Debe abrir la caja antes de vender en este POS.")
+    opening_date = getdate(opening.period_start_date) if opening.get("period_start_date") else None
+    if opening_date and opening_date < getdate(nowdate()):
+        frappe.throw(
+            "La apertura de caja %s es de un día anterior. Cierre la caja y abra una nueva."
+            % opening.name
+        )
     customer = data.get("customer") or "MIN-0001"
     if not frappe.db.exists("Customer", customer):
         frappe.throw("Cliente no encontrado.")
@@ -1475,18 +1501,42 @@ def pos_sale(data):
     total_est = flt(inv.grand_total)
     if total_est < -0.005:
         frappe.throw("El total de la venta no puede ser negativo.")
+    change_amount = 0.0
     if is_cod:
         payments = [{"mode_of_payment": "Contra entrega", "amount": 0, "reference_no": "", "account": ACCOUNT_COURIER}]
     else:
         payments = _parse_payments(data.get("payments") or [], total_est, is_cod=False)
         paid_total = sum(flt(p.get("amount")) for p in payments)
         if paid_total > total_est + 0.01:
-            frappe.throw("El total de los pagos no puede superar el total de la venta.")
+            # El excedente se devuelve como cambio; solo puede provenir de efectivo.
+            change_amount = round(paid_total - total_est, 2)
+            cash_rows = [p for p in payments if p.get("mode_of_payment") == "Efectivo" and flt(p.get("amount")) > 0]
+            cash_total = sum(flt(p.get("amount")) for p in cash_rows)
+            if not cash_rows or cash_total + 0.01 < change_amount:
+                frappe.throw("El cambio solo se puede otorgar con pago en efectivo.")
+            remaining = change_amount
+            for row in cash_rows:
+                amt = flt(row.get("amount"))
+                cut = min(amt, remaining)
+                row["amount"] = round(amt - cut, 2)
+                remaining = round(remaining - cut, 2)
+                if remaining <= 0.005:
+                    break
+            payments = [p for p in payments if flt(p.get("amount")) > 0.0001 or p.get("mode_of_payment") == "Efectivo"]
+            if not payments:
+                payments = [{"mode_of_payment": "Efectivo", "amount": 0, "reference_no": "", "account": _mode_account("Efectivo")}]
+            paid_total = sum(flt(p.get("amount")) for p in payments)
+        allow_partial = cint(data.get("allow_partial") or 0)
+        if paid_total + 0.01 < total_est:
+            if not allow_partial:
+                frappe.throw("El pago debe cubrir el total de la venta. Para pago parcial active la opción Crédito / pago parcial.")
+            if customer == "MIN-0001":
+                frappe.throw("Seleccione un cliente identificado para dejar saldo pendiente.")
     inv.set("payments", payments)
     inv.insert()
     inv.submit()
     _notify_inventory_change("sale")
-    return _pos_sale_result(inv)
+    return _pos_sale_result(inv, change_amount=change_amount)
 
 
 @frappe.whitelist()
@@ -2488,7 +2538,17 @@ def get_admin_reports():
         c["posting_date"] = str(c["posting_date"])
         c["grand_total"] = flt(c["grand_total"])
         c["outstanding_amount"] = flt(c["outstanding_amount"])
-    cash = _gl_balance(ACCOUNT_CASH)
+    opening_cash = 0.0
+    for opening_name in frappe.get_all(
+        "POS Opening Entry",
+        filters={"company": COMPANY, "status": "Open", "docstatus": 1},
+        pluck="name",
+    ):
+        opening_doc = _get_doc("POS Opening Entry", opening_name)
+        for row in opening_doc.get("balance_details") or []:
+            if row.mode_of_payment == "Efectivo":
+                opening_cash += flt(row.opening_amount)
+    cash = _gl_balance(ACCOUNT_CASH) + opening_cash
     bank = _gl_balance(ACCOUNT_BANK) + _gl_balance(ACCOUNT_CARD)
     return {
         "sales_today": flt(sales_today),

@@ -5,6 +5,7 @@
       frappe.call({
         method: "frappe.tornialum_api." + method,
         args: args || {},
+        silent: true,
         callback: (r) => {
           if (r && r.exc) reject(r.exc);
           else resolve(r ? r.message : null);
@@ -26,6 +27,18 @@
       .replace(/'/g, "&#039;");
   const today = () => frappe.datetime.now_date();
   const COUPON_PCT = { CUPON10: 10, CUPON15: 15 };
+  const STATUS_ES = {
+    "To Receive and Bill": "Pendiente de recepción y facturación",
+    "To Bill": "Pendiente de facturación",
+    "To Receive": "Pendiente de recepción",
+    "Completed": "Completado",
+    "Paid": "Pagado",
+    "Unpaid": "Pendiente de pago",
+    "Overdue": "Vencido",
+    "Draft": "Borrador",
+    "Cancelled": "Cancelado",
+  };
+  const translateStatus = (s) => STATUS_ES[s] || s || "";
   const makeRequestId = () => {
     try {
       if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
@@ -51,6 +64,7 @@
         tracking_no: "",
         shipping_address: "",
         is_cod: false,
+        allow_partial: false,
         coupon: "",
         discount_pct: 0,
         notes: "",
@@ -88,13 +102,25 @@
       if (typeof e === "string") msg = e;
       else if (e.message) msg = e.message;
       else if (e._error_message) msg = e._error_message;
+      else if (e.exception) msg = e.exception;
       else if (e.exc) msg = e.exc;
-      else if (e.responseJSON && e.responseJSON.exc) msg = e.responseJSON.exc;
+      else if (e.responseJSON) {
+        const r = e.responseJSON;
+        msg = r.exception || r.exc || r._error_message || r.message || "";
+      }
       if (msg) {
-        const lines = String(msg).split("\n").map((x) => x.trim()).filter(Boolean);
-        let line = lines.length ? lines[lines.length - 1] : String(msg);
+        msg = String(msg).trim();
+        if (msg.startsWith("[")) {
+          try {
+            const arr = JSON.parse(msg);
+            if (Array.isArray(arr)) msg = arr.filter(Boolean).join("\n");
+          } catch (err) {}
+        }
+        msg = msg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        const lines = msg.split("\n").map((x) => x.trim()).filter(Boolean);
+        let line = lines.length ? lines[lines.length - 1] : msg;
         line = line.replace(/^[A-Za-z_][\w.]*?(?:Error|Exception):\s*/, "").trim();
-        if (line && line.length < 500) return line;
+        if (line && line.length <= 500) return line;
       }
       return "Ocurrió un error.";
     }
@@ -315,7 +341,9 @@
       const roleLabel = { admin: "Administrador", bodega: "Bodega", cajero: "Cajero" }[this.ctx.role] || this.ctx.role;
       const open = this.ctx.open_entry;
       const cashStatus = open
-        ? '<span class="ta-pill ok">Caja abierta · ' + esc(open.name) + "</span>"
+        ? (this.ctx.open_stale
+            ? '<span class="ta-pill warn">Caja abierta (desactualizada) · ' + esc(open.name) + "</span>"
+            : '<span class="ta-pill ok">Caja abierta · ' + esc(open.name) + "</span>")
         : '<span class="ta-pill warn">Caja cerrada</span>';
       let topActions = "";
       if (["cajero", "admin"].includes(this.ctx.role) && this.tab === "pos") {
@@ -464,7 +492,7 @@
       const lowRot = (r.low_rotation || []).map((p) => `<tr><td>${esc(p.name)}</td><td class="right">${p.qty}</td><td class="right">${money(p.total)}</td></tr>`).join("") || '<tr><td colspan="3" class="ta-muted">Sin datos</td></tr>';
       const lowStock = (r.low_stock || []).map((x) => `<tr><td>${esc(x.name)}</td><td>${Object.entries(x.stock || {}).map(([w, q]) => esc(w.replace(" - T", "")) + ": " + q).join(" · ")}</td><td><span class="ta-pill warn">Bajo</span></td></tr>`).join("") || '<tr><td colspan="3" class="ta-muted">Sin productos bajos</td></tr>';
       const outStock = (r.out_stock || []).map((x) => `<tr><td>${esc(x.name)}</td><td>${Object.entries(x.stock || {}).map(([w, q]) => esc(w.replace(" - T", "")) + ": " + q).join(" · ")}</td><td><span class="ta-pill danger">Agotado</span></td></tr>`).join("") || '<tr><td colspan="3" class="ta-muted">Sin productos agotados</td></tr>';
-      const purchases = (r.recent_purchases || []).map((p) => `<tr><td>${esc(p.po)}</td><td>${esc(p.supplier)}</td><td class="right">${money(p.total)}</td><td>${esc(p.payment_type || "")}</td><td>${esc(p.status || "")}</td></tr>`).join("") || '<tr><td colspan="5" class="ta-muted">Sin compras</td></tr>';
+      const purchases = (r.recent_purchases || []).map((p) => `<tr><td>${esc(p.po)}</td><td>${esc(p.supplier)}</td><td class="right">${money(p.total)}</td><td>${esc(p.payment_type || "")}</td><td>${esc(translateStatus(p.status))}</td></tr>`).join("") || '<tr><td colspan="5" class="ta-muted">Sin compras</td></tr>';
       const cod = (r.cod_pending || []).map((c) => `<tr><td>${esc(c.name)}</td><td>${esc(c.customer_name || c.customer)}</td><td class="right">${money(c.outstanding_amount)}</td><td>${esc(c.tl_courier || "")} ${esc(c.tl_tracking_no || "")}</td></tr>`).join("") || '<tr><td colspan="4" class="ta-muted">Sin contra entregas pendientes</td></tr>';
       return `
         <div class="ta-card"><h2>Panel del administrador</h2>
@@ -502,6 +530,7 @@
       this.cache.recentSales = recent;
       this.ctx.open_entry = cash.open_entry;
       this.ctx.open_balances = cash.balances;
+      this.ctx.open_stale = !!cash.stale;
       if (!customers.some((c) => c.name === this.pos.customer)) {
         this.pos.customer = customers.length ? customers[0].name : "MIN-0001";
       }
@@ -548,15 +577,14 @@
           if (Number.isFinite(amount) && amount > 0) paid += amount;
         });
       }
-      return { subtotal, pct, discount, total, paid, balance: total - paid };
+      const change = Math.max(0, paid - total);
+      const balance = Math.max(0, total - paid);
+      return { subtotal, pct, discount, total, paid, balance, change };
     }
 
-    posHtml() {
-      const pl = this.currentPriceList();
-      const customers = this.cache.posCustomers || [];
-      const custOptions = customers.map((c) => `<option value="${esc(c.name)}" ${c.name === this.pos.customer ? "selected" : ""}>${esc(c.name)} · ${esc(c.customer_name)} (${esc(c.customer_group)})</option>`).join("");
+    posProductCardsHtml() {
       const products = this.posCatalogFiltered();
-      const productCards = products.map((p) => {
+      return products.map((p) => {
         const out = p.display_stock <= 0;
         const pres = (p.presentations || []).length;
         const stockLabel = out ? (p.display_reserved > 0 ? "Reservado" : "Agotado") : "";
@@ -567,6 +595,20 @@
           <div class="pmeta">Disponible: <strong>${p.display_stock}</strong>${p.display_reserved > 0 ? ' · <span class="ta-small">reservado ' + p.display_reserved + '</span>' : ""} ${out ? '· <span class="ta-pill ' + (p.display_reserved > 0 ? "warn" : "danger") + '">' + stockLabel + '</span>' : ""}</div>
         </div>`;
       }).join("") || '<div class="ta-empty">No hay productos para mostrar.</div>';
+    }
+
+    bindProductCardEvents(scope) {
+      const app = this;
+      (scope || this.root).find(".ta-product-card").on("click", function () {
+        app.openAddProductModal($(this).data("code"));
+      });
+    }
+
+    posHtml() {
+      const pl = this.currentPriceList();
+      const customers = this.cache.posCustomers || [];
+      const custOptions = customers.map((c) => `<option value="${esc(c.name)}" ${c.name === this.pos.customer ? "selected" : ""}>${esc(c.name)} · ${esc(c.customer_name)} (${esc(c.customer_group)})</option>`).join("");
+      const productCards = this.posProductCardsHtml();
       const cartHtml = (this.pos.cart || []).map((l, idx) => `
         <div class="ta-cart-item">
           <div style="flex:1">
@@ -639,8 +681,9 @@
               </div>
               <div class="ta-grid ta-grid-2" style="margin-top:10px">
                 <div><label class="ta-label">Tipo de entrega</label><select class="ta-select" id="ta-pos-delivery"><option ${this.pos.delivery_type === "Mostrador" ? "selected" : ""}>Mostrador</option><option ${this.pos.delivery_type === "Envío" ? "selected" : ""}>Envío</option></select></div>
-                <div><label class="ta-label">Estado</label><div class="ta-pos-badge" style="margin-top:8px">${this.pos.is_cod ? "Contra entrega" : "Cobro normal"}</div></div>
+                <div><label class="ta-label">Estado</label><div class="ta-pos-badge" style="margin-top:8px">${this.pos.is_cod ? "Contra entrega" : (this.pos.allow_partial ? "Crédito / pago parcial" : "Cobro normal")}</div></div>
               </div>
+              <label class="ta-row" style="margin-top:4px;font-size:13px"><input type="checkbox" id="ta-pos-allow-partial" ${this.pos.allow_partial ? "checked" : ""} ${this.pos.is_cod ? "disabled" : ""}> Crédito / pago parcial (permitir saldo pendiente)</label>
               <div id="ta-delivery-fields" class="${this.pos.delivery_type === "Envío" ? "" : "ta-hidden"}">
                 <div class="ta-grid ta-grid-2" style="margin-top:8px">
                   <div><label class="ta-label">Courier</label><select class="ta-select" id="ta-pos-courier"><option ${this.pos.courier === "Forza" ? "selected" : ""}>Forza</option></select></div>
@@ -655,7 +698,7 @@
               ${paymentsHtml}
               <div class="ta-row" style="margin-top:8px">
                 <button class="ta-btn secondary sm" id="ta-pay-all">Pagar todo en efectivo</button>
-                <span class="ta-small ta-muted">Pagado: <strong>${money(totals.paid)}</strong> · Saldo: <strong>${money(totals.balance)}</strong></span>
+                <span class="ta-small ta-muted">Pagado: <strong>${money(totals.paid)}</strong> · ${totals.change > 0.01 ? "Cambio: <strong>" + money(totals.change) + "</strong>" : "Saldo: <strong>" + money(totals.balance) + "</strong>"}</span>
               </div>
               <button class="ta-btn block" id="ta-pos-submit" style="margin-top:12px;padding:13px;font-size:15px">Cobrar / Enviar venta</button>
             </div>
@@ -681,25 +724,12 @@
         app.bindPosEvents();
       });
       root.find("#ta-pos-search").on("input", function () {
-        const input = this;
-        const caretStart = input.selectionStart;
-        const caretEnd = input.selectionEnd;
-        app.pos.search = $(input).val();
-        app.render();
-        const nextInput = app.root.find("#ta-pos-search");
-        if (nextInput.length) {
-          nextInput.focus();
-          try {
-            if (typeof caretStart === "number" && typeof caretEnd === "number") {
-              nextInput[0].setSelectionRange(caretStart, caretEnd);
-            }
-          } catch (e) {}
-        }
+        app.pos.search = $(this).val();
+        const grid = root.find("#ta-product-grid");
+        grid.html(app.posProductCardsHtml());
+        app.bindProductCardEvents(grid);
       });
-      root.find(".ta-product-card").on("click", function () {
-        const code = $(this).data("code");
-        app.openAddProductModal(code);
-      });
+      this.bindProductCardEvents(root);
       root.find("[data-cart-inc]").on("click", function () {
         const i = Number($(this).data("cart-inc"));
         app.pos.cart[i].qty = Number(app.pos.cart[i].qty) + 1;
@@ -716,10 +746,23 @@
         app.pos.cart.splice(i, 1);
         app.render();
       });
-      root.find("#ta-pos-coupon").on("change", function () {
-        app.pos.coupon = $(this).val(); app.render();
+      root.find("#ta-pos-coupon").on("change", async function () {
+        const code = String($(this).val() || "").trim();
+        app.pos.coupon = code;
+        if (!code) { app.render(); return; }
+        try {
+          const r = await api("validate_coupon", { code });
+          if (!r || !r.valid) app.toast("Cupón no válido o vencido: " + code, "error");
+        } catch (e) {
+          app.toast(app.errorText(e), "error");
+        }
+        app.render();
       });
-      root.find("#ta-pos-discount").on("change", function () {
+      root.find("#ta-pos-discount").on("input", function () {
+        const raw = $(this).val();
+        const value = raw === "" ? 0 : Number(raw);
+        $(this).toggleClass("invalid", raw !== "" && (!Number.isFinite(value) || value < 0 || value > 100));
+      }).on("change", function () {
         const raw = $(this).val();
         const value = raw === "" ? 0 : Number(raw);
         if (!Number.isFinite(value) || value < 0 || value > 100) {
@@ -742,9 +785,13 @@
       root.find("#ta-pos-courier").on("change", function () { app.pos.courier = $(this).val(); });
       root.find("#ta-pos-tracking").on("input", function () { app.pos.tracking_no = $(this).val(); });
       root.find("#ta-pos-shipping-address").on("input", function () { app.pos.shipping_address = $(this).val(); });
+      root.find("#ta-pos-allow-partial").on("change", function () {
+        app.pos.allow_partial = $(this).is(":checked");
+        app.render();
+      });
       root.find("#ta-pos-cod").on("change", function () {
         app.pos.is_cod = $(this).is(":checked");
-        if (app.pos.is_cod) app.pos.payments = {};
+        if (app.pos.is_cod) { app.pos.payments = {}; app.pos.allow_partial = false; }
         app.render();
       });
       root.find("#ta-pos-notes").on("input", function () { app.pos.notes = $(this).val(); });
@@ -853,8 +900,22 @@
         const totals = this.posCartTotals();
         const paidTotal = payments.reduce((sum, p) => sum + p.amount, 0);
         if (paidTotal > totals.total + 0.01) {
-          this.toast("El total de los pagos no puede superar el total de la venta.", "error");
-          return;
+          const change = paidTotal - totals.total;
+          const cashPaid = Number(this.pos.payments["Efectivo"] || 0);
+          if (cashPaid + 0.01 < change) {
+            this.toast("El cambio solo se puede otorgar con pago en efectivo.", "error");
+            return;
+          }
+        }
+        if (paidTotal + 0.01 < totals.total) {
+          if (!this.pos.allow_partial) {
+            this.toast("El pago debe cubrir el total de la venta. Para pago parcial active Crédito / pago parcial.", "error");
+            return;
+          }
+          if (this.pos.customer === "MIN-0001") {
+            this.toast("Seleccione un cliente identificado para dejar saldo pendiente.", "error");
+            return;
+          }
         }
       }
       if (!this.pos.requestId) this.pos.requestId = makeRequestId();
@@ -870,6 +931,7 @@
         tracking_no: this.pos.tracking_no,
         shipping_address: this.pos.shipping_address,
         is_cod: this.pos.is_cod ? 1 : 0,
+        allow_partial: this.pos.allow_partial ? 1 : 0,
         notes: this.pos.notes,
         request_id: this.pos.requestId,
       };
@@ -885,6 +947,7 @@
         this.pos.tracking_no = "";
         this.pos.shipping_address = "";
         this.pos.is_cod = false;
+        this.pos.allow_partial = false;
         this.pos.requestId = "";
         this.pos.payments = {};
         (this.ctx.payment_modes || []).forEach((m) => (this.pos.payments[m.name] = 0));
@@ -894,7 +957,10 @@
         } catch (refreshError) {
           this.toast("Venta registrada. Actualice la pantalla si no ve los cambios.");
         }
-        this.showModal("Venta registrada", `<p>Factura <strong>${esc(res.name)}</strong> por <strong>${money(res.grand_total)}</strong>.</p><p>Pagado: ${money(res.paid_amount)} · Saldo: ${money(res.outstanding_amount)}</p>`, [
+        const changeText = Number(res.change_amount || 0) > 0.005
+          ? `Cambio: ${money(res.change_amount)}`
+          : `Saldo: ${money(res.outstanding_amount)}`;
+        this.showModal("Venta registrada", `<p>Factura <strong>${esc(res.name)}</strong> por <strong>${money(res.grand_total)}</strong>.</p><p>Pagado: ${money(res.paid_amount)} · ${changeText}</p>`, [
           { label: "Imprimir recibo", onClick: () => this.printInvoice(res.name) },
           { label: "Cerrar", className: "secondary" },
         ], { className: "narrow" });
@@ -1126,7 +1192,7 @@
       const suppliers = (d.suppliers || []).map((s) => `<option value="${esc(s.name)}">${esc(s.supplier_name)}</option>`).join("");
       const warehouses = (d.warehouses || []).map((w) => `<option>${esc(w)}</option>`).join("");
       const modes = (d.payment_modes || []).map((m) => `<option>${esc(m.name)}</option>`).join("");
-      const recent = (this.cache.recentPurchases || []).map((p) => `<tr><td>${esc(p.po)}</td><td>${esc(p.supplier)}</td><td class="right">${money(p.total)}</td><td>${esc(p.payment_type || "")}</td><td>${esc(p.pi_status || p.status || "")}</td><td>${esc(p.receive_mode || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="ta-muted">Sin compras</td></tr>';
+      const recent = (this.cache.recentPurchases || []).map((p) => `<tr><td>${esc(p.po)}</td><td>${esc(p.supplier)}</td><td class="right">${money(p.total)}</td><td>${esc(p.payment_type || "")}</td><td>${esc(translateStatus(p.pi_status || p.status || ""))}</td><td>${esc(p.receive_mode || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="ta-muted">Sin compras</td></tr>';
       const payables = (this.cache.payables || []).map((p) => `<div class="ta-list-item"><div><strong>${esc(p.name)}</strong><br><span class="ta-small ta-muted">${esc(p.supplier_name || p.supplier)} · ${esc(p.posting_date)}</span></div><div style="text-align:right"><strong>${money(p.outstanding_amount)}</strong><br><button class="ta-btn sm" data-pay-purchase="${esc(p.name)}">Pagar</button></div></div>`).join("") || '<div class="ta-empty">Sin cuentas por pagar</div>';
       return `
         <div class="ta-card"><h2>Compra rápida</h2>
@@ -1542,16 +1608,16 @@
           <input type="checkbox" data-prod-uom="${esc(u)}" ${checked} title="Activar presentación">
           <label class="ta-prod-uom-label">${esc(u)}</label>
           <input class="ta-input" type="number" min="1" step="1" data-prod-factor="${esc(u)}" value="${factorVal}" title="Unidades que incluye esta presentación" ${isBase ? "readonly" : ""}>
-          <div class="ta-money-input"><span>Q</span><input class="ta-input" type="number" min="0" step="0.01" placeholder="0.00" data-prod-min="${esc(u)}" value="${pr.Minorista ?? ""}" aria-label="Precio Minorista ${esc(u)}"></div>
-          <div class="ta-money-input"><span>Q</span><input class="ta-input" type="number" min="0" step="0.01" placeholder="0.00" data-prod-may="${esc(u)}" value="${pr.Mayorista ?? ""}" aria-label="Precio Mayorista ${esc(u)}"></div>
+          <div class="ta-money-input"><span>Q</span><input class="ta-input" type="number" min="0.01" step="0.01" placeholder="0.00" data-prod-min="${esc(u)}" value="${pr.Minorista ?? ""}" aria-label="Precio Minorista ${esc(u)}"></div>
+          <div class="ta-money-input"><span>Q</span><input class="ta-input" type="number" min="0.01" step="0.01" placeholder="0.00" data-prod-may="${esc(u)}" value="${pr.Mayorista ?? ""}" aria-label="Precio Mayorista ${esc(u)}"></div>
         </div>`;
       }).join("");
       const body = `
         <div class="ta-grid ta-grid-3">
-          <div class="ta-field"><label class="ta-label">Código</label><input class="ta-input" id="ta-prod-code" value="${esc(existing ? existing.code : "")}" ${existing ? "disabled" : ""}></div>
-          <div class="ta-field"><label class="ta-label">Nombre</label><input class="ta-input" id="ta-prod-name" value="${esc(existing ? existing.name : "")}"></div>
+          <div class="ta-field"><label class="ta-label">Código *</label><input class="ta-input" id="ta-prod-code" value="${esc(existing ? existing.code : "")}" ${existing ? "disabled" : ""}></div>
+          <div class="ta-field"><label class="ta-label">Nombre *</label><input class="ta-input" id="ta-prod-name" value="${esc(existing ? existing.name : "")}"></div>
           <div class="ta-field"><label class="ta-label">Grupo</label><select class="ta-select" id="ta-prod-group">${groupOpts}</select></div>
-          <div class="ta-field"><label class="ta-label">Costo actual (Q)</label><div class="ta-money-input"><span>Q</span><input class="ta-input" id="ta-prod-cost" type="number" min="0" step="0.01" value="${existing ? existing.cost : 0}"></div></div>
+          <div class="ta-field"><label class="ta-label">Costo actual (Q) *</label><div class="ta-money-input"><span>Q</span><input class="ta-input" id="ta-prod-cost" type="number" min="0.01" step="0.01" value="${existing ? existing.cost : 0}"></div></div>
           <div class="ta-field"><label class="ta-label">Stock mínimo Tienda (unidades)</label><input class="ta-input" id="ta-prod-min-t" type="number" min="0" step="1" value="${existing && existing.reorder ? ((existing.reorder["Tienda - T"] || {}).min || 0) : 0}"></div>
           <div class="ta-field"><label class="ta-label">Stock mínimo Norte (unidades)</label><input class="ta-input" id="ta-prod-min-n" type="number" min="0" step="1" value="${existing && existing.reorder ? ((existing.reorder["Tienda norte - T"] || {}).min || 0) : 0}"></div>
         </div>
@@ -1564,6 +1630,10 @@
           </div>
         </div>`;
       this.formModal(existing ? "Editar producto" : "Nuevo producto", body, "Guardar producto", async (el) => {
+        const codeValue = el.find("#ta-prod-code").val().trim();
+        const nameValue = el.find("#ta-prod-name").val().trim();
+        if (!codeValue) { this.toast("El código del producto es obligatorio.", "error"); return false; }
+        if (!nameValue) { this.toast("El nombre del producto es obligatorio.", "error"); return false; }
         const presentations = [];
         let validationError = "";
         el.find("[data-prod-uom]").each(function () {
@@ -1576,7 +1646,8 @@
           const min = rawMin === "" ? 0 : Number(rawMin);
           const may = rawMay === "" ? 0 : Number(rawMay);
           if (!Number.isFinite(factor) || factor <= 0) { validationError = "El factor de la presentación " + uom + " debe ser mayor que cero."; return false; }
-          if (!Number.isFinite(min) || min < 0 || !Number.isFinite(may) || may < 0) { validationError = "Los precios de " + uom + " no pueden ser negativos."; return false; }
+          if (!Number.isFinite(min) || min <= 0) { validationError = "El precio Minorista de " + uom + " debe ser mayor que cero."; return false; }
+          if (!Number.isFinite(may) || may <= 0) { validationError = "El precio Mayorista de " + uom + " debe ser mayor que cero."; return false; }
           presentations.push({ uom, factor, prices: { Minorista: min, Mayorista: may } });
         });
         if (validationError) { this.toast(validationError, "error"); return false; }
@@ -1584,13 +1655,15 @@
         const cost = Number(el.find("#ta-prod-cost").val());
         const minTienda = Number(el.find("#ta-prod-min-t").val());
         const minNorte = Number(el.find("#ta-prod-min-n").val());
-        if (!Number.isFinite(cost) || cost < 0) { this.toast("El costo actual no puede ser negativo.", "error"); return false; }
-        if (!Number.isFinite(minTienda) || minTienda < 0 || !Number.isFinite(minNorte) || minNorte < 0) { this.toast("El stock mínimo no puede ser negativo.", "error"); return false; }
+        if (!Number.isFinite(cost) || cost <= 0) { this.toast("El costo actual debe ser mayor que cero.", "error"); return false; }
+        if (!Number.isFinite(minTienda) || minTienda < 0) { this.toast("El stock mínimo de Tienda no puede ser negativo.", "error"); return false; }
+        if (!Number.isFinite(minNorte) || minNorte < 0) { this.toast("El stock mínimo de Norte no puede ser negativo.", "error"); return false; }
         try {
           await api("save_product", { data: {
-            code: el.find("#ta-prod-code").val().trim(), name: el.find("#ta-prod-name").val().trim(),
+            code: codeValue, name: nameValue,
             group: el.find("#ta-prod-group").val(), cost,
             min_tienda: minTienda, min_norte: minNorte,
+            editing: existing ? 1 : 0,
             presentations,
           }});
           this.toast("Producto guardado", "ok");

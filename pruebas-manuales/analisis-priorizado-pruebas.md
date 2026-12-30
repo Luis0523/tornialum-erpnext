@@ -191,3 +191,145 @@ Fecha: 2026-12-28.
 ### Verificación adicional realizada
 
 - Pruebas directas contra ERPNext local (con rollback y limpieza): venta, compra inmediata, compra en bodega + recepción, traslado, reserva, sobre-reserva rechazada, expiración automática, retiro, envío COD, cobro, cotización con descuento y generación de los tres PDFs (`%PDF` válido).
+
+---
+
+## 8. Nuevas pruebas: `PRUEBAS2.5V.pdf` y `PRUEBAS3V.pdf`
+
+### 8.1 `PRUEBAS2.5V.pdf` (43 páginas)
+
+Documento ampliado con la suite completa de 5 módulos: **59 pruebas formales** más observaciones/sugerencias.
+
+#### Módulo 1: POS (19 pruebas)
+
+| Prueba | Estado | Observación principal |
+|---|---|---|
+| Venta con caja cerrada | Satisfactoria | Bloquea con “Debe abrir la caja antes de vender” |
+| Venta con carrito vacío | Satisfactoria | Bloquea con “El carrito está vacío” |
+| Cursor en el buscador | **Falla reportada** | El cursor se descontrola al escribir; no se puede buscar |
+| Búsqueda de productos | Satisfactoria por nombre | Pendiente verificar búsqueda por código y categoría |
+| Búsqueda de producto inexistente | Satisfactoria | Muestra “No hay productos para mostrar” |
+| Cantidades negativas | Satisfactoria | Rechaza con “Cantidad inválida” |
+| Cantidad cero | Satisfactoria | Rechaza correctamente |
+| Cantidad superior al inventario | Satisfactoria | Rechaza con “No hay stock suficiente en Unidad” |
+| Descuentos negativos | **Fallida – Alta** | `-10 %` incrementa el total de Q190 a Q209 |
+| Descuento superior al 100 % | **Fallida – Alta** | `110 %` genera total `-Q19` |
+| Cupón inexistente | Satisfactoria | Rechaza cupón; sugiere validar al ingresar |
+| Cupones válidos | Satisfactoria | Sugiere mostrar “Cambio” en vez de saldo negativo |
+| Montos negativos en pagos | **Fallida – Alta** | `-Q50` termina registrando pago Q0 y saldo Q190 |
+| Pago insuficiente | **Fallo / regla a confirmar** | Factura Q190 con pago Q100 y saldo Q90 |
+| Pago con múltiples métodos | Satisfactoria | Q100 efectivo + Q90 tarjeta; pendiente verificar Finanzas |
+| Eliminación de productos | Satisfactoria | Recalcula total; pendiente eliminar último producto |
+| Cliente con campos vacíos | Satisfactoria | Rechaza con “Escriba el nombre” |
+| Cambio de presentación | Satisfactoria | Media docena ×2 = Q1,700; pendiente verificar conversión de stock |
+| Existencias según presentación | Satisfactoria | Rechaza 9 medias docenas; sugiere mostrar máximo disponible |
+
+#### Módulo 1.2: Apertura y cierre de caja (8 pruebas + 1 hallazgo)
+
+| Prueba | Estado | Observación principal |
+|---|---|---|
+| Apertura con monto negativo | **Fallida – Alta** | Permite `-Q100` y crea `POS-OPE-2026-00003` |
+| Apertura sin fondo inicial | Satisfactoria | Permite Q0 |
+| Apertura con montos decimales | Satisfactoria | Acepta Q100.50; pendiente verificar cierre |
+| Validación de caracteres no numéricos | Satisfactoria | Restringe letras/caracteres |
+| Cancelación de apertura | Satisfactoria | Mantiene caja cerrada y limpia campos |
+| Apertura con saldo inicial válido | Satisfactoria | Q500 y `POS-OPE-2026-00006` |
+| Persistencia del estado de caja | Satisfactoria | Conserva estado e identificador tras recargar |
+| Inconsistencia de mensajes al cerrar caja | **Fallida** | Muestra éxito + “Ocurrió un error” + “Entrada de apertura no válida” |
+| **Hallazgo adicional: saldo de Caja Q0.00** | **Pendiente de verificar** | Panel muestra Q0 pese a apertura con Q500; aclarar si mide saldo o ventas |
+
+#### Módulo 2: Compras (10 pruebas)
+
+| Prueba | Estado | Observación principal |
+|---|---|---|
+| Compra sin productos | Satisfactoria | “Agregue productos” |
+| Cantidades negativas o cero | Parcial – Media | Acepta `-5` y `0`; total `-Q475`; mensaje genérico “Agregue productos” |
+| Costos negativos o cero | Parcial – Media | Acepta `-Q95`; bloqueo con mensaje técnico en inglés; pendiente Q0 |
+| Varios productos y costos | Satisfactoria | Total correcto; pendiente decimales; sugiere columna subtotal |
+| Cambiar presentación | Satisfactoria | Media docena actualiza costo y total |
+| Compra al contado | Satisfactoria | `PUR-ORD-2026-00001`; sugiere traducir estados y notificaciones |
+| Compra al crédito | Pendiente de verificar | Cuentas por pagar vacías antes de recepción; luego se confirma en Módulo 3 |
+| Compra pendiente de recepción | Satisfactoria | Stock no sube hasta recibir |
+| Compra con otro almacén | Satisfactoria | Asocia `MAT-PRE-2026-00004` a Tienda norte |
+| Presionar repetidamente “Registrar compra” | **Fallida – Alta** | Genera órdenes `PUR-ORD-2026-00005` a `00009` |
+
+#### Módulo 3: Recepciones (6 pruebas)
+
+| Prueba | Estado | Observación principal |
+|---|---|---|
+| Confirmación de recepción | Satisfactoria | Procesa y retira pendiente; sugiere simplificar mensaje técnico “Cabeza de gastos cambiada” |
+| Actualización de existencias | Satisfactoria | Inventario sube correctamente |
+| Validación del almacén destino | Satisfactoria | Solo actualiza Tienda norte |
+| Prevención de recepciones duplicadas | Satisfactoria | Procesa una sola vez |
+| Actualización del estado de OC | Satisfactoria | Diferencia pagado / pendiente / por recibir; sugiere traducir y colorear |
+| Cuentas por pagar tras recepción/facturación | Satisfactoria | Genera `ACC-PINV-2026-00003`; cierra observación de compra a crédito |
+
+#### Módulo 4: Inventarios y traslados (8 pruebas)
+
+| Prueba | Estado | Observación principal |
+|---|---|---|
+| Traslado entre el mismo almacén | Satisfactoria | Rechaza; sugiere excluir origen del destino |
+| Traslado sin productos | Satisfactoria | “Agregue productos al traslado” |
+| Cantidades negativas o cero | Satisfactoria para negativas | Pendiente caso cero; sugiere validar en campo |
+| Traslado superior al stock | Satisfactoria | Rechaza; sugiere mostrar stock disponible |
+| Traslado válido entre sucursales | Parcial | `MAT-STE-2026-00001`; pendiente verificar ambos almacenes; advertencia contable “Costo de Ventas - T” |
+| Múltiples productos/presentaciones | Satisfactoria en registro | `MAT-STE-2026-00002`; conversión correcta; advertencia contable recurrente |
+| Prevención de traslados duplicados | Parcial – Media | Un solo traslado, pero mensajes simultáneos de éxito y bloqueo |
+| Validación de stock mínimo | Satisfactoria | Estado “Bajo” correcto; pendiente verificar alerta en panel |
+
+#### Módulo 5: Productos (8 pruebas + 1 sugerencia visual)
+
+| Prueba | Estado | Observación principal |
+|---|---|---|
+| Campos obligatorios vacíos | Parcial – Baja | Muestra solo “Ocurrió un error” genérico |
+| **Sugerencia visual** | — | “Presentaciones y precios” con bajo contraste sobre blanco |
+| Código de producto duplicado | Parcial – Baja | “Error desconocido”; no indica que `AL-001` ya existe |
+| Precios y costos negativos o cero | Parcial – Media | Acepta negativos/cero y bloquea con mensaje genérico; no se pudo aislar precio Q0 |
+| Producto válido QA-001 | Satisfactoria – Reevaluación | Producto creado; pendiente verificar precios y stock mínimo |
+| Configuración de presentaciones | Satisfactoria – Reevaluación | Agrega “Medio ciento” a AG-002 sin perder stock/presentaciones |
+| Edición de producto existente | Satisfactoria | Actualiza QA-001 sin duplicar; conserva precios de PRO-004 |
+| Configuración de stock mínimo | Satisfactoria para Tienda | Rechaza negativos con mensaje específico; sugiere evitar aviso genérico redundante |
+| Integración productos ↔ POS/Compras/Inventario | Aprobado | Datos integrados; pendiente verificar precio mayorista Q70 |
+
+### 8.2 `PRUEBAS3V.pdf` (18 páginas) — Revalidación
+
+| Prueba | Estado actual | Observación |
+|---|---|---|
+| Barra de búsqueda de productos | **Falla reportada** | El puntero se descontrola al escribir |
+| Descuentos negativos | Corregido parcialmente | Backend rechaza con “El descuento debe estar entre 0 y 100”; la interfaz aún mostraba total Q209 antes de enviar |
+| Descuentos superiores al 100 % | Corregido parcialmente | Backend rechaza; interfaz aún mostraba total `-Q19` antes de enviar |
+| Cupones inválidos | Aprobado con observaciones | Rechaza `TEST123`; validación tardía al intentar cobrar |
+| Cambio al aplicar cupones válidos | **No corregido** | Cupón 15 % aplica, pero saldo negativo y rechazo “El total de los pagos no puede superar el total”; falta calcular “Cambio” |
+| Pagos negativos (intento 1) | Prueba bloqueada | Mensaje `Entrada de Apertura de PdV POS-OPE-2026-00006 está desactualizada. Cierre el PdV y cree una nueva.` |
+| Pagos negativos (intento 2) | **No corregido – Alta** | Según el informe, acepta `-Q50` y registra factura `ACC-SINV-2026-00005` con pago Q0 |
+| Pagos insuficientes en contado | **No corregido – Alta** | Según el informe, registra `ACC-SINV-2026-00006` con pago insuficiente y deja saldo al cliente genérico |
+| Revalidación del cierre de caja | Corregido y aprobado | `POS-CLO-2026-00007` sin mensajes de error; sugiere mejorar contraste del modal |
+| Apertura de caja con monto negativo | Corregido y aprobado | Rechaza con mensaje específico |
+| Cantidades negativas/cero en compras | **No corregido – Media** | Según el informe, `-5` genera total `-Q475` y rechaza con “Agregue productos” |
+| Costos unitarios negativos en compras | Parcial | Muestra mensaje específico, pero la interfaz aún genera total negativo |
+| Órdenes de compra duplicadas | Parcial | Registra una sola orden (`PUR-ORD-2026-00011`) pero aparece mensaje de bloqueo por conflicto |
+| Recepción de mercancía | Parcial / observación | `MAT-PRE-2026-00011` procesa bien y actualiza stock, pero persiste “Cabeza de gastos cambiada” |
+| Traslado individual | Parcial / pendiente | `MAT-STE-2026-00005` correcto, pero persisten advertencias de “Costo de Ventas - T” |
+| Traslado de múltiples productos | Parcial / pendiente | `MAT-STE-2026-00006` correcto; persisten 4 advertencias contables |
+| Traslados duplicados por múltiples clics | Parcial – Media | `MAT-STE-2026-00007` no se duplica, pero persisten mensajes de bloqueo y advertencias |
+
+### 8.3 Errores y pendientes consolidados de las nuevas pruebas
+
+1. **Cambio en efectivo:** permitir efectivo recibido mayor al total y mostrar **Cambio**, en lugar de saldo negativo/rechazo. (Pendiente / nuevo requerimiento)
+2. **Pago insuficiente en contado:** definir regla de negocio; el informe pide exigir pago completo en contado y permitir parciales solo con autorización/cliente identificado. (Decisión de negocio pendiente)
+3. **Pagos negativos, descuentos y cantidades/costos negativos:** el informe 3V los marca como no corregidos/parciales; sin embargo, el código desplegado ya contiene validaciones en frontend y backend. Conviene **revalidar con caché limpio** para descartar que la evidencia provenga de la versión anterior del frontend.
+4. **Cursor del buscador:** sigue apareciendo como falla en el encabezado de 3V; revalidar con la versión actual.
+5. **Mensajes técnicos en recepción:** eliminar/simplificar “Cabeza de gastos cambiada”.
+6. **Advertencias contables en traslados:** revisar configuración de cuenta “Costo de Ventas - T”, duplicidad de avisos y traducción.
+7. **Mensajes contradictorios en operaciones concurrentes:** compras y traslados muestran bloqueo/confirmación simultáneos; reforzar bloqueo visual/idempotencia y mensajes.
+8. **Productos:** mensajes específicos para campos vacíos, código duplicado y precios/costos inválidos; mejorar contraste de “Presentaciones y precios”.
+9. **Sesión de caja desactualizada:** `POS-OPE-2026-00006` quedó de un día anterior y bloquea nuevas ventas; cerrar y abrir caja nueva para continuar pruebas.
+10. **Verificaciones pendientes:** decimales en cierre de caja, eliminar último producto del carrito, conversión de presentaciones a stock, registro individual de pagos múltiples en Finanzas, precio mayorista Q70, persistencia de precios/stock mínimo, alerta de stock bajo en panel, traducción de estados (“To Receive and Bill”, etc.).
+
+### 8.4 Corregido según la revalidación 3V
+
+- Cierre de caja sin mensajes contradictorios (corregido y aprobado).
+- Apertura de caja con monto negativo rechazada (corregido y aprobado).
+- Cupones inválidos rechazados funcionalmente (aprobado con observación de validación tardía).
+- Producto válido, presentaciones, edición, stock mínimo negativo e integración con módulos (reevaluación satisfactoria).
+- Recepción, actualización de stock, almacén destino, prevención de duplicados y cuentas por pagar (satisfactorias).

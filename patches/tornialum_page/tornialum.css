@@ -132,6 +132,7 @@
 }
 .ta-input::placeholder, .ta-textarea::placeholder { color: var(--ta-muted); opacity: .8; }
 .ta-input:focus, .ta-select:focus, .ta-textarea:focus { border-color: var(--ta-blue); box-shadow: 0 0 0 3px rgba(3,72,170,.13); }
+.ta-input.invalid { border-color: var(--ta-danger); box-shadow: 0 0 0 3px rgba(180,35,24,.15); }
 .ta-textarea { min-height: 70px; resize: vertical; }
 .ta-field { margin-bottom: 10px; }
 .ta-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -227,9 +228,9 @@
 .ta-prod-head {
   font-size: 12px;
   font-weight: 800;
-  color: var(--ta-blue);
-  background: var(--ta-blue-soft);
-  border: 1px solid var(--ta-border);
+  color: #fff;
+  background: var(--ta-primary);
+  border: 1px solid var(--ta-primary);
   border-radius: 10px 10px 0 0;
   padding: 9px 10px;
   margin-bottom: 0;
